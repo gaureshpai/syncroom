@@ -15,6 +15,20 @@ const collaborators = [
   { initials: "You", name: "Your local copy", color: "blue" },
 ];
 const roomName = "quiet-room";
+const starterComments = [
+  {
+    initials: "AM",
+    name: "Asha Menon",
+    color: "coral",
+    text: "Should we use this paragraph to explain why a CRDT is useful?",
+  },
+  {
+    initials: "RK",
+    name: "Rohan Kapoor",
+    color: "mint",
+    text: "Yes. Keep it concrete and show the merge in two tabs.",
+  },
+];
 
 function Icon({ children }: { children: React.ReactNode }) {
   return (
@@ -36,19 +50,48 @@ export default function Home() {
   const [inviteCopied, setInviteCopied] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [loginStatus, setLoginStatus] = useState("");
+  const [activeNav, setActiveNav] = useState("Documents");
+  const [comments, setComments] = useState(starterComments);
+  const [commentDraft, setCommentDraft] = useState("");
+  const [showSettings, setShowSettings] = useState(false);
+  const [backendStatus, setBackendStatus] = useState("Checking Vercel API");
   const roomRef = useRef<RoomConnection | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
     const local =
       window.localStorage.getItem(`syncroom:${roomName}`) ?? starter;
     roomRef.current = connectToLocalRoom(roomName, local, setContent);
+    fetch("/api/health")
+      .then((response) => response.json())
+      .then((data: { persistence?: string }) =>
+        setBackendStatus(
+          data.persistence === "supabase"
+            ? "Vercel API with Supabase"
+            : "Vercel API demo mode",
+        ),
+      )
+      .catch(() => setBackendStatus("Local mode"));
     setMounted(true);
     return () => roomRef.current?.disconnect();
   }, []);
 
   useEffect(() => {
     if (!mounted) return;
-    if (mounted) setSaved(true);
+    if (!mounted) return;
+    setSaved(false);
+    const timer = window.setTimeout(async () => {
+      try {
+        await fetch(`/api/rooms/${roomName}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title: "Quiet room notes", content }),
+        });
+      } finally {
+        setSaved(true);
+      }
+    }, 500);
+    return () => window.clearTimeout(timer);
   }, [mounted, content]);
 
   const wordCount = useMemo(
@@ -80,6 +123,38 @@ export default function Home() {
         ? "Could not send the link. Check your Supabase settings."
         : "Check your inbox for the sign in link.",
     );
+  }
+
+  function formatSelection(prefix: string, suffix = prefix) {
+    const textarea = textareaRef.current;
+    if (!textarea || !roomRef.current) return;
+    const start = textarea.selectionStart;
+    const end = textarea.selectionEnd;
+    const selected = content.slice(start, end) || "text";
+    replaceRoomText(
+      roomRef.current,
+      `${content.slice(0, start)}${prefix}${selected}${suffix}${content.slice(end)}`,
+    );
+    window.requestAnimationFrame(() =>
+      textarea.setSelectionRange(
+        start + prefix.length,
+        start + prefix.length + selected.length,
+      ),
+    );
+  }
+
+  function addComment() {
+    if (!commentDraft.trim()) return;
+    setComments((current) => [
+      ...current,
+      {
+        initials: "You",
+        name: "You",
+        color: "blue",
+        text: commentDraft.trim(),
+      },
+    ]);
+    setCommentDraft("");
   }
 
   return (
@@ -126,13 +201,22 @@ export default function Home() {
           </div>
           <div className="sidebar-label">Workspace</div>
           <nav>
-            <button className="nav-item active">
+            <button
+              className={`nav-item ${activeNav === "Documents" ? "active" : ""}`}
+              onClick={() => setActiveNav("Documents")}
+            >
               <Icon>▤</Icon> Documents <span className="count">3</span>
             </button>
-            <button className="nav-item">
+            <button
+              className={`nav-item ${activeNav === "Shared with me" ? "active" : ""}`}
+              onClick={() => setActiveNav("Shared with me")}
+            >
               <Icon>⌁</Icon> Shared with me
             </button>
-            <button className="nav-item">
+            <button
+              className={`nav-item ${activeNav === "Starred" ? "active" : ""}`}
+              onClick={() => setActiveNav("Starred")}
+            >
               <Icon>☆</Icon> Starred
             </button>
           </nav>
@@ -145,10 +229,10 @@ export default function Home() {
             </div>
           </div>
           <div className="sidebar-bottom">
-            <button className="nav-item">
+            <button className="nav-item" onClick={() => setShowLearn(true)}>
               <Icon>?</Icon> Help center
             </button>
-            <button className="nav-item">
+            <button className="nav-item" onClick={() => setShowSettings(true)}>
               <Icon>⚙</Icon> Settings
             </button>
           </div>
@@ -177,30 +261,36 @@ export default function Home() {
                   <option>Heading 2</option>
                 </select>
                 <span className="toolbar-divider" />
-                <button
-                  title="Bold"
-                  onClick={() => document.execCommand("bold")}
-                >
+                <button title="Bold" onClick={() => formatSelection("**")}>
                   <b>B</b>
                 </button>
-                <button
-                  title="Italic"
-                  onClick={() => document.execCommand("italic")}
-                >
+                <button title="Italic" onClick={() => formatSelection("*")}>
                   <i>I</i>
                 </button>
-                <button
-                  title="Underline"
-                  onClick={() => document.execCommand("underline")}
-                >
+                <button title="Underline" onClick={() => formatSelection("__")}>
                   <u>U</u>
                 </button>
                 <span className="toolbar-divider" />
-                <button title="Bullet list">☷</button>
-                <button title="Add link">↗</button>
+                <button
+                  title="Add bullet marker"
+                  onClick={() => formatSelection("• ", "")}
+                >
+                  ☷
+                </button>
+                <button
+                  title="Add link marker"
+                  onClick={() => formatSelection("[", "](url)")}
+                >
+                  ↗
+                </button>
                 <span className="toolbar-spacer" />
                 <span className="zoom">100%</span>
-                <button title="More actions">•••</button>
+                <button
+                  title="Show room settings"
+                  onClick={() => setShowSettings(true)}
+                >
+                  •••
+                </button>
               </div>
               <div className="paper-wrap">
                 <div className="paper-meta">
@@ -209,6 +299,7 @@ export default function Home() {
                 <h1>Quiet room notes</h1>
                 <textarea
                   aria-label="Document content"
+                  ref={textareaRef}
                   value={content}
                   onChange={(event) => {
                     setSaved(false);
@@ -233,7 +324,11 @@ export default function Home() {
                   <b>Room activity</b>
                   <small>3 people can edit</small>
                 </div>
-                <button className="close-rail" aria-label="More activity">
+                <button
+                  className="close-rail"
+                  aria-label="Show activity"
+                  onClick={() => setActiveTab("activity")}
+                >
                   •••
                 </button>
               </div>
@@ -253,7 +348,7 @@ export default function Home() {
                   className={activeTab === "comments" ? "tab active" : "tab"}
                   onClick={() => setActiveTab("comments")}
                 >
-                  Comments <span>2</span>
+                  Comments <span>{comments.length}</span>
                 </button>
                 <button
                   className={activeTab === "activity" ? "tab active" : "tab"}
@@ -264,30 +359,42 @@ export default function Home() {
               </div>
               {activeTab === "comments" ? (
                 <div className="comments">
-                  <div className="comment">
-                    <span className="avatar avatar-coral small">AM</span>
-                    <div>
-                      <b>Asha Menon</b>
-                      <time>2 min ago</time>
-                      <p>
-                        Should we use this paragraph to explain why a CRDT is
-                        useful?
-                      </p>
-                      <button className="reply">Reply</button>
+                  {comments.map((comment) => (
+                    <div
+                      className="comment"
+                      key={`${comment.name}-${comment.text}`}
+                    >
+                      <span className={`avatar avatar-${comment.color} small`}>
+                        {comment.initials}
+                      </span>
+                      <div>
+                        <b>{comment.name}</b>
+                        <time>just now</time>
+                        <p>{comment.text}</p>
+                        <button
+                          className="reply"
+                          onClick={() => setCommentDraft(`@${comment.name} `)}
+                        >
+                          Reply
+                        </button>
+                      </div>
                     </div>
+                  ))}
+                  <div className="comment-composer">
+                    <input
+                      aria-label="Comment"
+                      value={commentDraft}
+                      onChange={(event) => setCommentDraft(event.target.value)}
+                      placeholder="Write a comment"
+                    />
+                    <button
+                      className="comment-button"
+                      onClick={addComment}
+                      disabled={!commentDraft.trim()}
+                    >
+                      Post comment
+                    </button>
                   </div>
-                  <div className="comment">
-                    <span className="avatar avatar-mint small">RK</span>
-                    <div>
-                      <b>Rohan Kapoor</b>
-                      <time>just now</time>
-                      <p>
-                        Yes. Keep it concrete and show the merge in two tabs.
-                      </p>
-                      <button className="reply">Reply</button>
-                    </div>
-                  </div>
-                  <button className="comment-button">＋ Add a comment</button>
                 </div>
               ) : (
                 <div className="activity-list">
@@ -356,8 +463,50 @@ export default function Home() {
 
       <footer className="footer">
         <span>Syncroom is a learning sandbox.</span>
-        <span>Yjs CRDT room active in this browser.</span>
+        <span>{backendStatus}</span>
       </footer>
+      {showSettings && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="settings-title"
+        >
+          <div className="login-modal">
+            <button
+              className="modal-close"
+              onClick={() => setShowSettings(false)}
+              aria-label="Close"
+            >
+              ×
+            </button>
+            <span className="brand-mark large">⚙</span>
+            <h2 id="settings-title">Room settings</h2>
+            <p>
+              These settings describe the active free collaboration path for
+              this room.
+            </p>
+            <div className="settings-row">
+              <span>Document model</span>
+              <b>Yjs CRDT</b>
+            </div>
+            <div className="settings-row">
+              <span>Backend</span>
+              <b>{backendStatus}</b>
+            </div>
+            <div className="settings-row">
+              <span>Room</span>
+              <b>{roomName}</b>
+            </div>
+            <button
+              className="primary-button full"
+              onClick={() => setShowSettings(false)}
+            >
+              Done
+            </button>
+          </div>
+        </div>
+      )}
       {showLogin && (
         <div
           className="modal-backdrop"

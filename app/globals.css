@@ -532,6 +532,26 @@ time {
   padding: 9px;
   font-size: 12px;
 }
+.comment-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 16px;
+}
+.comment-composer input {
+  width: 100%;
+  border: 1px solid #d9dde1;
+  border-radius: 7px;
+  padding: 9px 10px;
+  color: #4f565c;
+}
+.comment-composer .comment-button {
+  cursor: pointer;
+}
+.comment-composer .comment-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
 .activity-list p {
   color: #687078;
   font-size: 12px;
@@ -665,6 +685,20 @@ time {
   color: #a0a6ab;
   font-size: 10px;
   margin-top: 14px;
+}
+.settings-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+  color: #70787e;
+  font-size: 12px;
+}
+.settings-row b {
+  color: #3d454b;
+  font-weight: 600;
+  text-align: right;
 }
 @media (max-width: 900px) {
   .sidebar {

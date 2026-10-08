@@ -29,11 +29,33 @@ For the complete free collaboration setup, see [YJS_SETUP.md](YJS_SETUP.md).
 | --- | --- | --- |
 | `NEXT_PUBLIC_SUPABASE_URL` | No | Supabase project URL |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | No | Supabase browser key |
+| `SUPABASE_SERVICE_ROLE_KEY` | No | Server only key for Vercel room persistence |
 | `NEXT_PUBLIC_YJS_WEBSOCKET_URL` | No | Optional remote Yjs websocket provider |
 
 When both Supabase values exist, the account modal uses Supabase magic link authentication. When either value is missing, it closes in local demo mode. The app never expects a service role key in the browser.
 
 The editor uses a real Yjs `Y.Doc` and `Y.Text`. It synchronizes tabs in the same browser with CRDT updates over `BroadcastChannel` and persists the current text locally. No OnlyOffice license or external document server is required.
+
+## Vercel backend
+
+The Next.js app includes deployed serverless routes:
+
+| Route | Purpose |
+| --- | --- |
+| `GET /api/health` | Reports API, persistence, and transport mode |
+| `GET /api/rooms/:roomId` | Loads a room document when Supabase is configured |
+| `PUT /api/rooms/:roomId` | Saves a room document when Supabase is configured |
+
+The live demo is usable immediately in `local-demo` mode. In that mode the browser editor remains editable and local changes are stored in the browser, while the Vercel API reports that durable persistence is not configured. To enable durable room storage:
+
+1. Create a Supabase project.
+2. Run [`supabase/schema.sql`](supabase/schema.sql) in the Supabase SQL editor.
+3. In Vercel project settings, add `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` for Preview and Production.
+4. Redeploy the project.
+
+`SUPABASE_SERVICE_ROLE_KEY` is read only by the server route and must never be prefixed with `NEXT_PUBLIC_` or committed. The browser only needs the public URL and anon key for the optional magic link login modal.
+
+The Vercel API is intentionally separate from realtime transport. Vercel serverless functions handle health checks and room persistence; a long lived Yjs websocket provider must run on a WebSocket capable host such as Render. See [YJS_SETUP.md](YJS_SETUP.md) for the free deployment path.
 
 ## Verification commands
 

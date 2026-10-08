@@ -17,6 +17,14 @@ const yjsGuide = await readFile(
   new URL("../YJS_SETUP.md", import.meta.url),
   "utf8",
 );
+const healthRoute = await readFile(
+  new URL("../app/api/health/route.ts", import.meta.url),
+  "utf8",
+);
+const roomRoute = await readFile(
+  new URL("../app/api/rooms/[roomId]/route.ts", import.meta.url),
+  "utf8",
+);
 const checks = [
   ["document editor", page.includes('aria-label="Document content"')],
   [
@@ -44,6 +52,16 @@ const checks = [
   [
     "Yjs guide",
     yjsGuide.includes("BroadcastChannel") && yjsGuide.includes("websocket"),
+  ],
+  ["Vercel health API", healthRoute.includes("NextResponse.json")],
+  [
+    "Room persistence API",
+    roomRoute.includes("export async function PUT") &&
+      roomRoute.includes("upsert"),
+  ],
+  [
+    "Comment composer",
+    page.includes('aria-label="Comment"') && page.includes("addComment"),
   ],
   ["responsive layout", css.includes("@media (max-width: 600px)")],
 ];
