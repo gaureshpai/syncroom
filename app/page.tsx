@@ -493,24 +493,24 @@ function Workspace({
     if (!supabase || !inviteEmail.includes("@")) return;
     setInviteBusy(true);
     setInviteStatus("");
-    const { data, error } = await supabase.rpc("create_room_invite", {
-      p_room_id: room.id,
-      p_email: inviteEmail.trim(),
+    const { data: sessionData } = await supabase.auth.getSession();
+    const response = await fetch("/api/invites/email", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${sessionData.session?.access_token ?? ""}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ roomId: room.id, email: inviteEmail.trim() }),
     });
-    if (error || !data) {
-      setInviteStatus(error?.message ?? "Could not create the invite.");
+    const result = (await response.json()) as {
+      error?: string;
+      email?: string;
+    };
+    if (!response.ok) {
+      setInviteStatus(result.error ?? "Could not send the invite.");
     } else {
-      const invite = data as { token: string; email: string };
-      const { error: emailError } = await supabase.auth.signInWithOtp({
-        email: invite.email,
-        options: { emailRedirectTo: `${siteUrl}/?inviteToken=${invite.token}` },
-      });
-      setInviteStatus(
-        emailError
-          ? emailError.message
-          : `Invite email sent to ${invite.email}.`,
-      );
-      if (!emailError) setInviteEmail("");
+      setInviteStatus(`Invite email sent to ${result.email}.`);
+      setInviteEmail("");
       await refresh();
     }
     setInviteBusy(false);

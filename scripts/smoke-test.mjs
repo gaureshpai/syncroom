@@ -33,6 +33,10 @@ const emailTemplate = await readFile(
   new URL("../supabase/email-template.html", import.meta.url),
   "utf8",
 );
+const inviteRoute = await readFile(
+  new URL("../app/api/invites/email/route.ts", import.meta.url),
+  "utf8",
+);
 const websocketServer = await readFile(
   new URL("../sync-server/server.mjs", import.meta.url),
   "utf8",
@@ -84,7 +88,8 @@ const checks = [
   ],
   [
     "email invite flow",
-    page.includes("create_room_invite") &&
+    inviteRoute.includes("generateLink") &&
+      inviteRoute.includes("api.resend.com/emails") &&
       page.includes("accept_room_invite") &&
       schema.includes("create or replace function public.accept_room_invite"),
   ],
