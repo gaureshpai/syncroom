@@ -8,11 +8,11 @@ import {
   type RoomConnection,
 } from "../lib/yjs-room";
 
-const starter = `A quiet room for better thinking\n\nWe are using this document to learn how collaborative editing works. Type into the page, open a second browser tab, and watch the local document state stay in sync.\n\nThe useful idea is simple: each person makes small changes to their own local copy. A CRDT merges those changes without asking one central server to decide who was right.\n\nNext, we can connect this editor to Supabase Auth for identity and a realtime provider for shared updates.`;
+const starter = `A quiet room for better thinking\n\nWe are using this document to learn how collaborative editing works. Once the Yjs server connects, open a second browser or device and watch both clients converge on the same room.\n\nThe useful idea is simple: each person makes changes to a local Yjs document. The CRDT merges those updates without asking one central server to choose a winner.\n\nThe WebSocket server carries the updates and persists the room in LevelDB.`;
 const collaborators = [
   { initials: "AM", name: "Asha Menon", color: "coral" },
   { initials: "RK", name: "Rohan Kapoor", color: "mint" },
-  { initials: "You", name: "Your local copy", color: "blue" },
+  { initials: "You", name: "You", color: "blue" },
 ];
 const roomName = "quiet-room";
 const starterComments = [
@@ -224,12 +224,12 @@ export default function Home() {
               <Icon>☆</Icon> Starred
             </button>
           </nav>
-          <div className="sidebar-label learn-label">In this demo</div>
+          <div className="sidebar-label learn-label">Room transport</div>
           <div className="concept-note">
             <span className="concept-icon">⟁</span>
             <div>
-              <b>CRDT simulation</b>
-              <p>Edits persist in this browser so you can study the flow.</p>
+              <b>Yjs CRDT room</b>
+              <p>WebSocket updates persist on the room server.</p>
             </div>
           </div>
           <div className="sidebar-bottom">
