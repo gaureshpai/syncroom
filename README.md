@@ -1,16 +1,16 @@
 # Syncroom
 
-Free open source collaborative document learning sandbox by [Gauresh Pai](https://github.com/gaureshpai).
+Free open source collaborative document rooms by [Gauresh Pai](https://github.com/gaureshpai).
 
 Repository: [github.com/gaureshpai/syncroom](https://github.com/gaureshpai/syncroom)
 
-Live demo: [syncroom-omega.vercel.app](https://syncroom-omega.vercel.app)
+Live app: [syncroom-omega.vercel.app](https://syncroom-omega.vercel.app)
 
 ## Stack
 
 Next.js, React, TypeScript, Yjs, CRDTs, Supabase Realtime WebSockets, Supabase Postgres, Supabase Auth, and Biome.
 
-Syncroom is a small Vercel ready learning sandbox for collaborative documents. The document editor uses Supabase Realtime WebSockets and Postgres persistence as its only source of truth. It does not silently fall back to `localStorage` or a browser only demo.
+Syncroom is a Vercel ready collaborative document app. Users authenticate with Supabase, create or join password protected rooms, and edit a shared document. Supabase Realtime WebSockets and Postgres persistence are the source of truth. It does not silently fall back to `localStorage` or browser only data.
 
 ## Start immediately
 
@@ -33,14 +33,14 @@ For the complete free collaboration setup, see [YJS_SETUP.md](YJS_SETUP.md).
 
 ## Environment variables
 
-| Variable | Required for demo | Purpose |
+| Variable | Required | Purpose |
 | --- | --- | --- |
-| `NEXT_PUBLIC_SUPABASE_URL` | No | Supabase project URL |
-| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | No | Preferred Supabase browser key |
+| `NEXT_PUBLIC_SUPABASE_URL` | Yes | Supabase project URL |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Yes | Supabase browser key |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | No | Legacy browser-key fallback |
 | `SUPABASE_SERVICE_ROLE_KEY` | No | Server only key for optional room metadata |
 
-When both Supabase values exist, the account modal uses Supabase magic link authentication. When either value is missing, it closes in local demo mode. The app never expects a service role key in the browser.
+The app requires the URL and publishable key. It asks every visitor to sign in with a Supabase magic link before showing room controls. The app never expects a service role key in the browser.
 
 The editor uses a real Yjs `Y.Doc` and `Y.Text`. `SupabaseProvider` sends CRDT updates over Supabase Realtime WebSockets, and `SupabasePersistence` stores the Yjs state in Postgres. No OnlyOffice license or separate WebSocket server is required.
 
@@ -58,11 +58,10 @@ The Vercel UI is intentionally not editable until Supabase Realtime and persiste
 
 1. Create a Supabase project.
 2. Run [`supabase/schema.sql`](supabase/schema.sql) in the Supabase SQL editor.
-3. In Vercel project settings, add `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` for Preview and Production. Add the service-role key only if you use the optional server-side room metadata route.
-4. Add the two public Supabase variables to Vercel.
-5. Redeploy the project.
+3. In Vercel project settings, add `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` for Preview and Production.
+4. Redeploy the project.
 
-`SUPABASE_SERVICE_ROLE_KEY` is read only by the server route and must never be prefixed with `NEXT_PUBLIC_` or committed. The browser only needs the public URL and anon key for the optional magic link login modal.
+`SUPABASE_SERVICE_ROLE_KEY` is read only by the optional server route and must never be prefixed with `NEXT_PUBLIC_` or committed. The browser uses the public URL and publishable key for Auth, room RPCs, Realtime, and Yjs persistence.
 
 The Vercel API is intentionally separate from realtime transport. Vercel serves the UI and health check; Supabase Realtime owns WebSocket updates and Supabase Postgres owns durable Yjs state. See [YJS_SETUP.md](YJS_SETUP.md).
 
@@ -78,16 +77,20 @@ pnpm build        # Production build
 
 The same commands run in `.github/workflows/ci.yml` on pushes to `main` and on pull requests. Vercel can deploy this project with the default Next.js build settings.
 
-## What is real and what is intentionally simulated
+## Production room flow
 
-The editor, persistent Supabase Realtime Yjs room, CRDT updates, room shell, presence cues, comments, activity view, invite preview, responsive layout, and Supabase Auth seam are implemented. Presence and comments are sample room data; the document itself is server backed.
+1. Sign in with a Supabase magic link.
+2. Create a room to receive a generated room code and password, or enter credentials for an existing room.
+3. Share both values with collaborators. The database stores only a password hash.
+4. Edit the empty shared document. Yjs merges concurrent changes and Supabase persists the encoded document state.
+5. Use Members and Changelog to inspect live authenticated room data.
 
 The production learning path is:
 
 1. Keep the Yjs `Y.Doc` and `Y.Text` as the source of collaborative truth.
 2. Supabase Realtime carries Yjs updates between different devices.
 3. Use Supabase Auth identity for each collaborator.
-4. Add Yjs awareness for live cursors, presence, and selections.
+4. Yjs awareness provides the live room presence channel.
 
 The important boundary is intentional: Vercel serves the app, while Supabase provides the realtime WebSocket and durable database.
 

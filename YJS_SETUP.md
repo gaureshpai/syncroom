@@ -9,7 +9,7 @@ Yjs updates and stores the full Yjs document state in Supabase Postgres.
 1. Create a free Supabase project.
 2. Open the Supabase SQL editor.
 3. Run [`supabase/schema.sql`](supabase/schema.sql).
-4. Copy the project URL and anon key from **Project Settings**, **API**.
+4. Copy the project URL and publishable key from **Project Settings**, **API**.
 5. Create `.env.local`:
 
 ```env
@@ -19,8 +19,9 @@ NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=your-publishable-key
 
 6. Start the app with `pnpm dev`.
 
-The editor remains locked until these values exist and the Realtime provider
-reports `synced`. This prevents unsaved browser-only editing.
+The app first requires a Supabase magic link. After sign in, create or join a
+room with its code and password. The editor remains locked until the room is
+authorized and the Realtime provider reports `synced`.
 
 ## Deploy to Vercel
 
@@ -48,9 +49,9 @@ document store. Vercel hosts the Next.js UI and health API.
 
 ## Security note
 
-The included policies intentionally allow the public learning room to use the
-anon key. Before using private documents, require Supabase Auth and replace the
-public policies with membership checks based on `auth.uid()`.
+The SQL creates private room membership policies based on `auth.uid()`. Room
+password verification happens inside security definer RPCs using a bcrypt hash;
+the password hash is never returned to the browser.
 
 The Supabase service role key is not needed by the browser and must never be
 committed or exposed as a `NEXT_PUBLIC_` variable.

@@ -39,10 +39,15 @@ const checks = [
     "websocket-only transport",
     yjsRoom.includes("SupabaseProvider") && !yjsRoom.includes("localStorage"),
   ],
-  ["invite flow", page.includes("Invite people")],
+  [
+    "room access flow",
+    page.includes("Create private room") &&
+      page.includes("Join private room") &&
+      page.includes("Share room access"),
+  ],
   [
     "learning map",
-    page.includes("Yjs document") && page.includes("CRDT merge"),
+    page.includes("Yjs document") && page.includes("Concurrent edits merge"),
   ],
   [
     "Supabase seam",
@@ -73,8 +78,8 @@ const checks = [
       roomRoute.includes("upsert"),
   ],
   [
-    "Comment composer",
-    page.includes('aria-label="Comment"') && page.includes("addComment"),
+    "live changelog",
+    page.includes("Changelog") && page.includes("document_edited"),
   ],
   [
     "persistent websocket server",

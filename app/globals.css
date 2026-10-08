@@ -745,6 +745,207 @@ time {
   font-weight: 600;
   text-align: right;
 }
+.auth-screen,
+.lobby-screen {
+  min-height: 100vh;
+  background: var(--wash);
+}
+.auth-screen {
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+.auth-card {
+  width: min(100%, 480px);
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 40px;
+  box-shadow: 0 16px 50px #1b28300d;
+}
+.loading-card {
+  text-align: center;
+}
+.auth-card .eyebrow,
+.lobby-content .eyebrow {
+  display: block;
+  margin: 22px 0 12px;
+}
+.auth-card h1,
+.lobby-content h1 {
+  font-size: 30px;
+  line-height: 36px;
+  letter-spacing: -0.04em;
+  font-weight: 600;
+  text-wrap: balance;
+  margin: 0 0 14px;
+}
+.auth-intro,
+.lobby-intro {
+  color: #70787e;
+  line-height: 1.65;
+  margin: 0 0 26px;
+  text-wrap: pretty;
+}
+.field-label {
+  display: block;
+  color: #555d64;
+  font-size: 12px;
+  font-weight: 600;
+  margin: 16px 0 8px;
+}
+.auth-card input,
+.room-card input {
+  display: block;
+  width: 100%;
+  border: 1px solid #d9dde1;
+  border-radius: 7px;
+  padding: 10px 12px;
+  color: #4f565c;
+}
+.auth-footnote,
+.inline-note {
+  color: #8a9299;
+  font-size: 11px;
+  line-height: 1.5;
+  text-align: center;
+}
+.inline-error {
+  color: #b84f48;
+  background: #fff1ef;
+  border: 1px solid #f3cbc6;
+  border-radius: 7px;
+  padding: 10px 12px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.lobby-header {
+  height: 72px;
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 0 40px;
+  background: #fff;
+  border-bottom: 1px solid var(--line);
+}
+.signed-in {
+  color: var(--muted);
+  font-size: 12px;
+  margin-left: auto;
+}
+.lobby-header .ghost-button {
+  min-height: 34px;
+}
+.lobby-content {
+  width: min(100% - 48px, 720px);
+  margin: 0 auto;
+  padding: 72px 0;
+}
+.lobby-content h1 {
+  font-size: 48px;
+  line-height: 1;
+  max-width: 620px;
+}
+.room-choice {
+  display: flex;
+  gap: 24px;
+  border-bottom: 1px solid var(--line);
+  margin-top: 40px;
+}
+.choice {
+  border: 0;
+  background: transparent;
+  color: #8a9299;
+  padding: 12px 0;
+  font-weight: 600;
+  position: relative;
+}
+.choice.active {
+  color: var(--blue);
+}
+.choice.active::after {
+  content: "";
+  position: absolute;
+  bottom: -1px;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--blue);
+}
+.room-card,
+.credentials-card {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 32px;
+  margin-top: 24px;
+}
+.room-card h2,
+.credentials-card h2 {
+  font-size: 20px;
+  margin: 0 0 8px;
+}
+.room-card p,
+.credentials-card p {
+  color: #70787e;
+  line-height: 1.55;
+  margin: 0 0 18px;
+}
+.credentials-card {
+  background: #191c20;
+  color: #fff;
+}
+.credentials-card h2 {
+  margin: 8px 0 20px;
+}
+.credential-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 20px;
+  border-bottom: 1px solid var(--line);
+  padding: 12px 0;
+  color: #70787e;
+  font-size: 12px;
+}
+.credentials-card .credential-row {
+  border-color: #373c42;
+  color: #aab0b8;
+}
+.credential-row code {
+  color: #3d454b;
+  font-family: monospace;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+}
+.credentials-card code {
+  color: #fff;
+}
+.credentials-card .primary-button {
+  margin-top: 20px;
+}
+.document-mode {
+  color: #70777e;
+  font-size: 12px;
+  font-weight: 600;
+}
+.empty-state {
+  color: #8a9299;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.presence small {
+  display: block;
+  color: #a0a6ac;
+  font-size: 10px;
+  margin-top: 3px;
+}
+.footer-link {
+  border: 0;
+  background: transparent;
+  color: #7c858d;
+  padding: 0;
+}
 @media (max-width: 900px) {
   .sidebar {
     width: 68px;
@@ -823,5 +1024,24 @@ time {
   }
   .map-grid {
     grid-template-columns: 1fr;
+  }
+  .lobby-header {
+    padding: 0 16px;
+  }
+  .signed-in {
+    display: none;
+  }
+  .lobby-content {
+    width: min(100% - 32px, 720px);
+    padding: 48px 0;
+  }
+  .lobby-content h1 {
+    font-size: 36px;
+    line-height: 40px;
+  }
+  .auth-card,
+  .room-card,
+  .credentials-card {
+    padding: 24px;
   }
 }
