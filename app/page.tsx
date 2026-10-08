@@ -160,6 +160,16 @@ export default function Home() {
     );
   }
 
+  function applyTextStyle(style: string) {
+    const markers: Record<string, [string, string]> = {
+      Normal: ["", ""],
+      "Heading 1": ["# ", ""],
+      "Heading 2": ["## ", ""],
+    };
+    const [prefix, suffix] = markers[style] ?? markers.Normal;
+    formatSelection(prefix, suffix);
+  }
+
   function addComment() {
     if (!commentDraft.trim()) return;
     setComments((current) => [
@@ -272,7 +282,11 @@ export default function Home() {
                 role="toolbar"
                 aria-label="Document formatting"
               >
-                <select aria-label="Text style" defaultValue="Normal">
+                <select
+                  aria-label="Text style"
+                  defaultValue="Normal"
+                  onChange={(event) => applyTextStyle(event.target.value)}
+                >
                   <option>Normal</option>
                   <option>Heading 1</option>
                   <option>Heading 2</option>
@@ -314,6 +328,7 @@ export default function Home() {
                   PRIVATE NOTE <span>•</span> YJS CRDT ROOM
                 </div>
                 <h1>Quiet room notes</h1>
+                <p className="editor-hint">Click here and start typing</p>
                 <textarea
                   aria-label="Document content"
                   ref={textareaRef}
@@ -432,50 +447,70 @@ export default function Home() {
       </div>
 
       {showLearn && (
-        <section className="learn-panel">
-          <div>
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="learn-title"
+        >
+          <div className="learn-modal">
+            <button
+              className="modal-close"
+              onClick={() => setShowLearn(false)}
+              aria-label="Close learning map"
+            >
+              ×
+            </button>
             <span className="eyebrow">The learning map</span>
-            <h2>Four pieces, one shared document.</h2>
-            <p>
-              Start with the local editor, then swap each piece for its
-              production version.
+            <h2 id="learn-title">How this document actually syncs</h2>
+            <p className="learn-intro">
+              This app has a real editable textarea backed by Yjs. The current
+              deployment uses browser tabs because no remote WebSocket URL is
+              configured.
             </p>
+            <div className="map-grid">
+              <div className="map-card">
+                <span className="map-number">01</span>
+                <b>Editor surface</b>
+                <p>
+                  Typing fires an input event. The change is applied to a shared
+                  Y.Text, then React renders the new value.
+                </p>
+              </div>
+              <div className="map-card">
+                <span className="map-number">02</span>
+                <b>Yjs document</b>
+                <p>
+                  Y.Doc stores a shared Y.Text and emits binary updates with a
+                  client identity for each local transaction.
+                </p>
+              </div>
+              <div className="map-card">
+                <span className="map-number">03</span>
+                <b>CRDT transport</b>
+                <p>
+                  Browser tabs exchange Yjs updates through BroadcastChannel.
+                  Different devices need a hosted y-websocket service.
+                </p>
+              </div>
+              <div className="map-card">
+                <span className="map-number">04</span>
+                <b>Persistence and identity</b>
+                <p>
+                  Vercel serves the room API. Supabase stores rooms when its
+                  server environment variables are configured; it is not the
+                  CRDT transport.
+                </p>
+              </div>
+            </div>
+            <button
+              className="primary-button full"
+              onClick={() => setShowLearn(false)}
+            >
+              Back to document
+            </button>
           </div>
-          <div className="map-grid">
-            <div className="map-card">
-              <span className="map-number">01</span>
-              <b>Editor</b>
-              <p>
-                The textarea is the writing surface. Yjs keeps its shared text
-                model separate from the UI.
-              </p>
-            </div>
-            <div className="map-card">
-              <span className="map-number">02</span>
-              <b>Yjs document</b>
-              <p>
-                A shared Y.Text holds operations instead of one giant string.
-                Each change has a client identity.
-              </p>
-            </div>
-            <div className="map-card">
-              <span className="map-number">03</span>
-              <b>CRDT merge</b>
-              <p>
-                Concurrent inserts resolve deterministically, so both people
-                converge on the same result.
-              </p>
-            </div>
-            <div className="map-card">
-              <span className="map-number">04</span>
-              <b>Supabase</b>
-              <p>
-                Auth gives each collaborator an identity. A websocket provider
-                carries Yjs updates.
-              </p>
-            </div>
-          </div>
-        </section>
+        </div>
       )}
 
       <footer className="footer">

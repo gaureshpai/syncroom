@@ -378,6 +378,11 @@ select:focus-visible {
   margin: 16px 0 28px;
   font-weight: 600;
 }
+.editor-hint {
+  color: #9da3a9;
+  font-size: 12px;
+  margin: -18px 0 12px;
+}
 .paper-wrap textarea {
   display: block;
   width: 100%;
@@ -385,11 +390,18 @@ select:focus-visible {
   resize: vertical;
   border: 0;
   outline: 0;
+  cursor: text;
+  caret-color: var(--blue);
   color: #4f565c;
   font-size: 15px;
   line-height: 1.8;
   background: transparent;
   text-wrap: pretty;
+}
+.paper-wrap textarea:focus {
+  outline: 2px solid #a9bbff;
+  outline-offset: 5px;
+  border-radius: 4px;
 }
 .document-footer {
   display: flex;
@@ -641,6 +653,39 @@ time {
   padding: 32px;
   box-shadow: 0 16px 50px #1b283040;
   position: relative;
+}
+.learn-modal {
+  width: min(100%, 760px);
+  max-height: min(720px, calc(100vh - 48px));
+  overflow: auto;
+  background: #191c20;
+  color: #fff;
+  border-radius: 12px;
+  padding: 40px;
+  box-shadow: 0 16px 50px #1b283040;
+  position: relative;
+}
+.learn-modal h2 {
+  font-size: 30px;
+  line-height: 36px;
+  font-weight: 500;
+  margin: 12px 0 8px;
+  text-wrap: balance;
+}
+.learn-modal .modal-close {
+  color: #aab0b8;
+}
+.learn-intro {
+  color: #aab0b8;
+  line-height: 1.6;
+  max-width: 620px;
+  margin: 0 0 24px;
+}
+.learn-modal .map-grid {
+  gap: 12px;
+}
+.learn-modal .map-card {
+  background: #22262b;
 }
 .modal-close {
   position: absolute;
