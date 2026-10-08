@@ -59,9 +59,25 @@ export default function Home() {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
+    let active = true;
     const local =
       window.localStorage.getItem(`syncroom:${roomName}`) ?? starter;
-    roomRef.current = connectToLocalRoom(roomName, local, setContent);
+    const loadRoom = async () => {
+      let initial = local;
+      try {
+        const response = await fetch(`/api/rooms/${roomName}`);
+        const data = (await response.json()) as {
+          document?: { content?: string } | null;
+        };
+        if (data.document?.content) initial = data.document.content;
+      } catch {
+        // Local storage remains the offline fallback.
+      }
+      if (!active) return;
+      roomRef.current = connectToLocalRoom(roomName, initial, setContent);
+      setMounted(true);
+    };
+    void loadRoom();
     fetch("/api/health")
       .then((response) => response.json())
       .then((data: { persistence?: string }) =>
@@ -72,12 +88,13 @@ export default function Home() {
         ),
       )
       .catch(() => setBackendStatus("Local mode"));
-    setMounted(true);
-    return () => roomRef.current?.disconnect();
+    return () => {
+      active = false;
+      roomRef.current?.disconnect();
+    };
   }, []);
 
   useEffect(() => {
-    if (!mounted) return;
     if (!mounted) return;
     setSaved(false);
     const timer = window.setTimeout(async () => {

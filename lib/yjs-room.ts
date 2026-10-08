@@ -29,15 +29,16 @@ export function connectToLocalRoom(
   const hydrate = () => {
     if (text.length === 0 && initialValue)
       doc.transact(() => text.insert(0, initialValue), "hydrate");
+    hydrated = true;
+    onText(text.toString());
   };
-  if (provider) provider.on("sync", hydrate);
-  else hydrate();
-  hydrated = true;
 
   const onUpdate = (update: Uint8Array, origin: unknown) => {
-    if (origin !== "remote" && hydrated) channel?.postMessage(update);
+    if (origin !== "remote" && hydrated) {
+      channel?.postMessage(update);
+      window.localStorage.setItem(`syncroom:${roomName}`, text.toString());
+    }
     onText(text.toString());
-    window.localStorage.setItem(`syncroom:${roomName}`, text.toString());
   };
   const onMessage = (event: MessageEvent<ArrayBuffer | Uint8Array>) => {
     const update =
@@ -46,9 +47,29 @@ export function connectToLocalRoom(
         : new Uint8Array(event.data);
     Y.applyUpdate(doc, update, "remote");
   };
+  const onStorage = (event: StorageEvent) => {
+    const nextValue = event.newValue;
+    if (
+      event.key === `syncroom:${roomName}` &&
+      nextValue !== null &&
+      hydrated &&
+      nextValue !== text.toString()
+    ) {
+      doc.transact(() => {
+        text.delete(0, text.length);
+        text.insert(0, nextValue);
+      }, "remote");
+    }
+  };
   doc.on("update", onUpdate);
   channel?.addEventListener("message", onMessage);
-  onText(text.toString());
+  window.addEventListener("storage", onStorage);
+  if (provider) {
+    provider.on("sync", hydrate);
+    onText(initialValue);
+  } else {
+    hydrate();
+  }
 
   return {
     doc,
@@ -58,6 +79,7 @@ export function connectToLocalRoom(
     disconnect: () => {
       doc.off("update", onUpdate);
       channel?.removeEventListener("message", onMessage);
+      window.removeEventListener("storage", onStorage);
       channel?.close();
       provider?.destroy();
       doc.destroy();
@@ -65,9 +87,13 @@ export function connectToLocalRoom(
   };
 }
 
-export function replaceRoomText(room: RoomConnection, value: string) {
+export function replaceRoomText(
+  room: RoomConnection,
+  value: string,
+  origin: "local" | "remote" = "local",
+) {
   room.doc.transact(() => {
     room.text.delete(0, room.text.length);
     room.text.insert(0, value);
-  }, "local");
+  }, origin);
 }
