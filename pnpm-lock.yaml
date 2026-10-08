@@ -8,6 +8,9 @@ importers:
 
   .:
     dependencies:
+      '@supabase-labs/y-supabase':
+        specifier: 0.1.0
+        version: 0.1.0
       '@supabase/ssr':
         specifier: latest
         version: 0.12.7(@supabase/supabase-js@2.117.3)
@@ -23,9 +26,6 @@ importers:
       react-dom:
         specifier: latest
         version: 19.3.0(react@19.3.0)
-      y-websocket:
-        specifier: latest
-        version: 3.1.0(yjs@13.6.33)
       yjs:
         specifier: latest
         version: 13.6.33
@@ -325,6 +325,9 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  '@supabase-labs/y-supabase@0.1.0':
+    resolution: {integrity: sha512-1ItaKbcImgy7ueYfJcyVYihqCKi9RAee9MKBV8wcCqSMNsrWvw4ibhW8ai91kWsewsiWzIDXVPONgcUcxagk9g==}
+
   '@supabase/auth-js@2.117.3':
     resolution: {integrity: sha512-XOZV+jllcU2Hzij8SwgM78zl0lOEr6BTjzi2MYkBb39nOAQzb5AelGpMUvVj7lwGSB11JmpAs/FEQroAyFzWEA==}
     engines: {node: '>=22.0.0'}
@@ -623,12 +626,6 @@ packages:
     peerDependencies:
       yjs: ^13.0.0
 
-  y-websocket@3.1.0:
-    resolution: {integrity: sha512-ZNzwH84Ysxv7zjpFNZHjTJvrBZgcAqMljTe+6zrWciAML9LQ18aVylyPNH9faxCXqEOV8I0JY4TGtrIHFX+Xwg==}
-    engines: {node: '>=16.0.0', npm: '>=8.0.0'}
-    peerDependencies:
-      yjs: ^13.5.6
-
   yjs@13.6.33:
     resolution: {integrity: sha512-q/UYvr1gOk4XII+Cu1CW2dINjYqJJFifTzogEaIARznrvX7uOlHsdTEXcnOBMuIsrCGEEKdNxi74kyMLZlKVfw==}
     engines: {node: '>=16.0.0', npm: '>=8.0.0'}
@@ -807,6 +804,14 @@ snapshots:
 
   '@next/swc-win32-x64-msvc@16.4.0':
     optional: true
+
+  '@supabase-labs/y-supabase@0.1.0':
+    dependencies:
+      '@supabase/supabase-js': 2.117.3
+      y-protocols: 1.0.7(yjs@13.6.33)
+      yjs: 13.6.33
+    transitivePeerDependencies:
+      - '@opentelemetry/api'
 
   '@supabase/auth-js@2.117.3':
     dependencies:
@@ -1060,12 +1065,6 @@ snapshots:
   y-protocols@1.0.7(yjs@13.6.33):
     dependencies:
       lib0: 0.2.119
-      yjs: 13.6.33
-
-  y-websocket@3.1.0(yjs@13.6.33):
-    dependencies:
-      lib0: 0.2.119
-      y-protocols: 1.0.7(yjs@13.6.33)
       yjs: 13.6.33
 
   yjs@13.6.33:

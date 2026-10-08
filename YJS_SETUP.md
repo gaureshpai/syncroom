@@ -1,77 +1,64 @@
-# Free Yjs and CRDT setup
+# Free Yjs, CRDT, WebSocket, and persistence setup
 
-Syncroom no longer depends on OnlyOffice. OnlyOffice is a document server product with deployment and licensing considerations. This project now uses Yjs, an open source CRDT library, for the collaborative document model.
+Syncroom uses Supabase as the free hosted WebSocket and persistence layer. The
+`@supabase-labs/y-supabase` provider uses Supabase Realtime broadcasts for live
+Yjs updates and stores the full Yjs document state in Supabase Postgres.
 
-## The required collaboration path
+## Configure Supabase
 
-The editor creates a `Y.Doc` with a shared `Y.Text` named `document`. Every edit becomes a Yjs CRDT update and is sent through `WebsocketProvider` to the server. The browser never uses `localStorage` as document persistence.
-
-The included server uses `@y/websocket-server` and LevelDB persistence:
-
-```bash
-cd sync-server
-npm install
-npm start
-```
-
-Run the provider as a separate Node process or container. It should expose a public WebSocket URL such as:
-
-```text
-ws://localhost:1234
-```
-
-Set it in `.env.local` for local development or in Vercel:
+1. Create a free Supabase project.
+2. Open the Supabase SQL editor.
+3. Run [`supabase/schema.sql`](supabase/schema.sql).
+4. Copy the project URL and anon key from **Project Settings**, **API**.
+5. Create `.env.local`:
 
 ```env
-NEXT_PUBLIC_YJS_WEBSOCKET_URL=wss://sync.example.com
+NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
 ```
 
-The app requires this variable. Without it, the editor is locked and reports that the WebSocket server is required. This fail closed behavior avoids presenting unsaved local text as a collaborative document.
+6. Start the app with `pnpm dev`.
 
-The server uses `YPERSISTENCE=./data` by default. A reconnect or server restart restores the Yjs document from that LevelDB directory. The host must provide durable disk storage for persistence across machine or container replacement.
+The editor remains locked until these values exist and the Realtime provider
+reports `synced`. This prevents unsaved browser-only editing.
 
-## Deploy the websocket server for free on Render
+## Deploy to Vercel
 
-Render supports WebSockets on web services. Its free service may sleep when idle, and its ephemeral filesystem must not be used for durable documents. Use a host with a persistent disk for the `./data` directory.
-
-1. Push this repository to GitHub.
-2. Create a Render account and choose **New**, **Blueprint**.
-3. Select the repository. Render detects `render.yaml`.
-4. Deploy the `syncroom-yjs` service.
-5. Copy the service URL, for example `https://syncroom-yjs.onrender.com`.
-6. Convert it to a WebSocket URL: `wss://syncroom-yjs.onrender.com`.
-7. Set this Vercel variable:
+Add the same two public variables to the Vercel project for Preview and
+Production, then redeploy. No custom WebSocket server URL is needed:
 
 ```env
-NEXT_PUBLIC_YJS_WEBSOCKET_URL=wss://syncroom-yjs.onrender.com
+NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
 ```
 
-8. Redeploy the Next app.
+Supabase Realtime is the WebSocket transport. Supabase Postgres is the durable
+document store. Vercel hosts the Next.js UI and health API.
 
-If the hosting plan does not provide persistent disk, it can still demonstrate live CRDT transport but it does not satisfy durable document storage. Do not call that deployment production persistent.
+## What is happening in Yjs
 
-The same Yjs room name is used by every client, so `quiet-room` is shared across devices. In production, derive it from a document ID and authorize membership before allowing a connection.
+1. Each browser creates a `Y.Doc` and shared `Y.Text` named `document`.
+2. A local edit becomes a Yjs update with a client identity.
+3. `SupabaseProvider` broadcasts the update over a Supabase Realtime channel.
+4. Other clients apply the update to their Y.Doc and converge through CRDT
+   rules.
+5. `SupabasePersistence` debounces the complete Yjs state into
+   `public.yjs_documents`.
+6. A later browser session loads that state before the editor becomes editable.
 
-## Other free hosting choices
+## Security note
 
-- Fly.io can run the same Node process when your account has free allowance.
-- Koyeb can run the `sync-server` service and supports WebSockets; check current free tier limits.
-- A home server with Cloudflare Tunnel avoids a hosting bill but depends on your machine and network staying online.
+The included policies intentionally allow the public learning room to use the
+anon key. Before using private documents, require Supabase Auth and replace the
+public policies with membership checks based on `auth.uid()`.
 
-Render is the simplest path for this repository because `render.yaml` is already included.
+The Supabase service role key is not needed by the browser and must never be
+committed or exposed as a `NEXT_PUBLIC_` variable.
 
-Vercel serverless functions are not a good place to run a long lived WebSocket server. Host the Yjs provider on a small VPS, Fly.io, Render with persistent disk, Railway with a persistent volume, or another service that supports both persistent WebSockets and durable storage. The provider is open source, so there is no OnlyOffice license involved.
+## Optional self hosted server
 
-## Supabase's role
-
-Supabase remains useful for email authentication, document membership, and room metadata. It does not need to carry every keystroke. Yjs handles the CRDT updates; Supabase identifies users and stores durable metadata.
-
-## Production checklist
-
-- Authenticate users with Supabase before joining a room.
-- Derive the Yjs room name from a database document ID, never from untrusted display text.
-- Authorize room membership on the websocket provider.
-- Add Yjs awareness for presence and cursor positions.
-- Persist periodic Yjs snapshots or updates in Supabase Storage.
-- Add JWT or another authenticated handshake for the websocket provider.
-- Keep the server side Yjs provider separate from the Vercel Next.js runtime.
+The repository also keeps `sync-server/` as an optional Node and LevelDB
+implementation for learning or private hosting. Render free services support
+WebSockets but have ephemeral filesystems, so they do not provide durable
+LevelDB persistence. Use Supabase Realtime for the free persistent deployment
+path unless you have a host with a persistent volume.

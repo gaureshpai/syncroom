@@ -8,7 +8,7 @@ import {
   type RoomConnection,
 } from "../lib/yjs-room";
 
-const starter = `A quiet room for better thinking\n\nWe are using this document to learn how collaborative editing works. Once the Yjs server connects, open a second browser or device and watch both clients converge on the same room.\n\nThe useful idea is simple: each person makes changes to a local Yjs document. The CRDT merges those updates without asking one central server to choose a winner.\n\nThe WebSocket server carries the updates and persists the room in LevelDB.`;
+const starter = `A quiet room for better thinking\n\nWe are using this document to learn how collaborative editing works. Once Supabase Realtime connects, open a second browser or device and watch both clients converge on the same room.\n\nThe useful idea is simple: each person makes changes to a local Yjs document. The CRDT merges those updates without asking one central server to choose a winner.\n\nSupabase Realtime carries the WebSocket updates and Supabase Postgres persists the Yjs state.`;
 const collaborators = [
   { initials: "AM", name: "Asha Menon", color: "coral" },
   { initials: "RK", name: "Rohan Kapoor", color: "mint" },
@@ -53,10 +53,17 @@ export default function Home() {
   const [comments, setComments] = useState(starterComments);
   const [commentDraft, setCommentDraft] = useState("");
   const [showSettings, setShowSettings] = useState(false);
-  const [backendStatus, setBackendStatus] = useState("Checking WebSocket");
+  const [backendStatus, setBackendStatus] = useState(
+    "Checking Supabase Realtime",
+  );
   const [roomStatus, setRoomStatus] = useState<
     "connecting" | "connected" | "synced" | "disconnected" | "error"
-  >(process.env.NEXT_PUBLIC_YJS_WEBSOCKET_URL ? "connecting" : "error");
+  >(
+    process.env.NEXT_PUBLIC_SUPABASE_URL &&
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+      ? "connecting"
+      : "error",
+  );
   const roomRef = useRef<RoomConnection | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -79,12 +86,12 @@ export default function Home() {
       .then((response) => response.json())
       .then((data: { transport?: string }) =>
         setBackendStatus(
-          data.transport === "y-websocket"
-            ? "Yjs WebSocket configured"
-            : "Yjs WebSocket is not configured",
+          data.transport === "supabase-realtime"
+            ? "Supabase Realtime WebSocket configured"
+            : "Supabase Realtime is not configured",
         ),
       )
-      .catch(() => setBackendStatus("WebSocket status unavailable"));
+      .catch(() => setBackendStatus("Realtime status unavailable"));
     return () => roomRef.current?.disconnect();
   }, []);
 
@@ -229,7 +236,7 @@ export default function Home() {
             <span className="concept-icon">⟁</span>
             <div>
               <b>Yjs CRDT room</b>
-              <p>WebSocket updates persist on the room server.</p>
+              <p>Realtime updates persist in Supabase Postgres.</p>
             </div>
           </div>
           <div className="sidebar-bottom">
@@ -250,9 +257,9 @@ export default function Home() {
             <span className="save-state">
               <span className={saved ? "save-dot" : "save-dot saving"} />{" "}
               {roomStatus === "synced"
-                ? "Synced to WebSocket"
+                ? "Synced to Supabase Realtime"
                 : roomStatus === "error"
-                  ? "WebSocket required"
+                  ? "Supabase setup required"
                   : "Connecting"}
             </span>
           </div>
@@ -330,8 +337,8 @@ export default function Home() {
                 <span>
                   <span className="green-check">✓</span>{" "}
                   {roomStatus === "synced"
-                    ? "Yjs update persisted by server"
-                    : "Waiting for Yjs server"}
+                    ? "Yjs update persisted in Postgres"
+                    : "Waiting for Supabase Realtime"}
                 </span>
               </div>
             </article>
@@ -450,8 +457,8 @@ export default function Home() {
             <h2 id="learn-title">How this document actually syncs</h2>
             <p className="learn-intro">
               This app has a real editable textarea backed by Yjs. Every edit
-              must reach the persistent Yjs WebSocket server before the editor
-              becomes editable.
+              must reach Supabase Realtime and load persisted state before the
+              editor becomes editable.
             </p>
             <div className="map-grid">
               <div className="map-card">
@@ -474,15 +481,15 @@ export default function Home() {
                 <span className="map-number">03</span>
                 <b>CRDT transport</b>
                 <p>
-                  WebsocketProvider sends Yjs updates to the room server.
-                  BroadcastChannel is not the source of truth.
+                  SupabaseProvider sends Yjs updates over a Realtime WebSocket.
+                  Browser storage is not the source of truth.
                 </p>
               </div>
               <div className="map-card">
                 <span className="map-number">04</span>
                 <b>Persistence and identity</b>
                 <p>
-                  The WebSocket server persists Yjs updates with LevelDB. Vercel
+                  SupabasePersistence stores Yjs state in Postgres. Vercel
                   serves the UI and health API; it does not store keystrokes.
                 </p>
               </div>

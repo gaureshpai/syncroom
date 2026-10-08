@@ -1,10 +1,11 @@
 import * as Y from "yjs";
-import { WebsocketProvider } from "y-websocket";
+import { SupabaseProvider } from "@supabase-labs/y-supabase";
+import { getSupabaseBrowserClient } from "./supabase";
 
 export type RoomConnection = {
   doc: Y.Doc;
   text: Y.Text;
-  provider: WebsocketProvider;
+  provider: SupabaseProvider;
   disconnect: () => void;
 };
 
@@ -16,19 +17,18 @@ export function connectToRoom(
     status: "connecting" | "connected" | "synced" | "disconnected",
   ) => void,
 ): RoomConnection {
-  const remoteUrl = process.env.NEXT_PUBLIC_YJS_WEBSOCKET_URL;
-  if (!remoteUrl) {
-    throw new Error(
-      "NEXT_PUBLIC_YJS_WEBSOCKET_URL is required for collaboration",
-    );
-  }
+  const supabase = getSupabaseBrowserClient();
+  if (!supabase)
+    throw new Error("Supabase URL and anon key are required for collaboration");
   const doc = new Y.Doc();
   const text = doc.getText("document");
-  const provider = new WebsocketProvider(remoteUrl, roomName, doc);
+  const provider = new SupabaseProvider(roomName, doc, supabase, {
+    awareness: true,
+    persistence: { table: "yjs_documents", storeTimeout: 1000 },
+  });
   let hydrated = false;
 
-  const hydrate = (synced: boolean) => {
-    if (!synced) return;
+  const hydrate = () => {
     if (text.length === 0 && initialValue)
       doc.transact(() => text.insert(0, initialValue), "hydrate");
     hydrated = true;
@@ -40,14 +40,13 @@ export function connectToRoom(
     if (!hydrated) return;
     onText(text.toString());
   };
-  const onProviderStatus = ({
-    status,
-  }: {
-    status: "connecting" | "connected" | "disconnected";
-  }) => onStatus(status);
+  const onProviderStatus = (
+    status: "connecting" | "connected" | "disconnected",
+  ) => onStatus(status);
+  const persistence = provider.getPersistence();
   doc.on("update", onUpdate);
   provider.on("status", onProviderStatus);
-  provider.on("sync", hydrate);
+  persistence?.on("synced", hydrate);
   onStatus("connecting");
   onText(initialValue);
 

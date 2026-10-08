@@ -36,13 +36,13 @@
     "test": "node scripts/smoke-test.mjs"
   },
   "dependencies": {
+    "@supabase-labs/y-supabase": "0.1.0",
     "@supabase/ssr": "latest",
     "@supabase/supabase-js": "latest",
     "next": "latest",
     "react": "latest",
     "react-dom": "latest",
-    "yjs": "latest",
-    "y-websocket": "latest"
+    "yjs": "latest"
   },
   "devDependencies": {
     "@types/node": "latest",

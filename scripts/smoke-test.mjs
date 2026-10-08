@@ -37,8 +37,7 @@ const checks = [
   ["document editor", page.includes('aria-label="Document content"')],
   [
     "websocket-only transport",
-    yjsRoom.includes("new WebsocketProvider") &&
-      !yjsRoom.includes("localStorage"),
+    yjsRoom.includes("SupabaseProvider") && !yjsRoom.includes("localStorage"),
   ],
   ["invite flow", page.includes("Invite people")],
   [
@@ -54,11 +53,18 @@ const checks = [
   [
     "Yjs CRDT room",
     yjsRoom.includes("Y.Doc") &&
-      yjsRoom.includes("WebsocketProvider") &&
+      yjsRoom.includes("SupabaseProvider") &&
       page.includes("replaceRoomText"),
   ],
-  ["Yjs environment", env.includes("NEXT_PUBLIC_YJS_WEBSOCKET_URL")],
-  ["Yjs guide", yjsGuide.includes("LevelDB") && yjsGuide.includes("WebSocket")],
+  [
+    "Supabase environment",
+    env.includes("NEXT_PUBLIC_SUPABASE_URL") &&
+      env.includes("NEXT_PUBLIC_SUPABASE_ANON_KEY"),
+  ],
+  [
+    "Yjs guide",
+    yjsGuide.includes("Supabase Realtime") && yjsGuide.includes("Postgres"),
+  ],
   ["Vercel health API", healthRoute.includes("NextResponse.json")],
   [
     "Room persistence API",
