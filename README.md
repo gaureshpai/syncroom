@@ -1,5 +1,13 @@
 # Syncroom
 
+Free open source collaborative document learning sandbox by [Gauresh Pai](https://github.com/gaureshpai).
+
+Repository: [github.com/gaureshpai/syncroom](https://github.com/gaureshpai/syncroom)
+
+## Stack
+
+Next.js, React, TypeScript, Yjs, CRDTs, Supabase Auth, Biome, and a self hosted Yjs WebSocket provider.
+
 Syncroom is a small Vercel ready learning sandbox for collaborative documents. The current demo keeps document state in `localStorage` so it works without credentials and lets you explore the editor, presence, comments, and learning map immediately.
 
 ## Start immediately
