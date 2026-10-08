@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { getSupabaseBrowserClient } from "../lib/supabase";
 import {
-  connectToLocalRoom,
+  connectToRoom,
   replaceRoomText,
   type RoomConnection,
 } from "../lib/yjs-room";
@@ -48,68 +48,45 @@ export default function Home() {
   const [showLogin, setShowLogin] = useState(false);
   const [email, setEmail] = useState("");
   const [inviteCopied, setInviteCopied] = useState(false);
-  const [mounted, setMounted] = useState(false);
   const [loginStatus, setLoginStatus] = useState("");
   const [activeNav, setActiveNav] = useState("Documents");
   const [comments, setComments] = useState(starterComments);
   const [commentDraft, setCommentDraft] = useState("");
   const [showSettings, setShowSettings] = useState(false);
-  const [backendStatus, setBackendStatus] = useState("Checking Vercel API");
+  const [backendStatus, setBackendStatus] = useState("Checking WebSocket");
+  const [roomStatus, setRoomStatus] = useState<
+    "connecting" | "connected" | "synced" | "disconnected" | "error"
+  >(process.env.NEXT_PUBLIC_YJS_WEBSOCKET_URL ? "connecting" : "error");
   const roomRef = useRef<RoomConnection | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
-    let active = true;
-    const local =
-      window.localStorage.getItem(`syncroom:${roomName}`) ?? starter;
-    const loadRoom = async () => {
-      let initial = local;
-      try {
-        const response = await fetch(`/api/rooms/${roomName}`);
-        const data = (await response.json()) as {
-          document?: { content?: string } | null;
-        };
-        if (data.document?.content) initial = data.document.content;
-      } catch {
-        // Local storage remains the offline fallback.
-      }
-      if (!active) return;
-      roomRef.current = connectToLocalRoom(roomName, initial, setContent);
-      setMounted(true);
-    };
-    void loadRoom();
+    try {
+      roomRef.current = connectToRoom(
+        roomName,
+        starter,
+        setContent,
+        (status) => {
+          setRoomStatus(status);
+          setSaved(status === "synced");
+        },
+      );
+    } catch {
+      setRoomStatus("error");
+      setSaved(false);
+    }
     fetch("/api/health")
       .then((response) => response.json())
-      .then((data: { persistence?: string }) =>
+      .then((data: { transport?: string }) =>
         setBackendStatus(
-          data.persistence === "supabase"
-            ? "Vercel API with Supabase"
-            : "Vercel API demo mode",
+          data.transport === "y-websocket"
+            ? "Yjs WebSocket configured"
+            : "Yjs WebSocket is not configured",
         ),
       )
-      .catch(() => setBackendStatus("Local mode"));
-    return () => {
-      active = false;
-      roomRef.current?.disconnect();
-    };
+      .catch(() => setBackendStatus("WebSocket status unavailable"));
+    return () => roomRef.current?.disconnect();
   }, []);
-
-  useEffect(() => {
-    if (!mounted) return;
-    setSaved(false);
-    const timer = window.setTimeout(async () => {
-      try {
-        await fetch(`/api/rooms/${roomName}`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ title: "Quiet room notes", content }),
-        });
-      } finally {
-        setSaved(true);
-      }
-    }, 500);
-    return () => window.clearTimeout(timer);
-  }, [mounted, content]);
 
   const wordCount = useMemo(
     () => (content.trim() ? content.trim().split(/\s+/).length : 0),
@@ -272,7 +249,11 @@ export default function Home() {
             <b>Quiet room notes</b>
             <span className="save-state">
               <span className={saved ? "save-dot" : "save-dot saving"} />{" "}
-              {saved ? "Saved locally" : "Saving"}
+              {roomStatus === "synced"
+                ? "Synced to WebSocket"
+                : roomStatus === "error"
+                  ? "WebSocket required"
+                  : "Connecting"}
             </span>
           </div>
           <div className="document-layout">
@@ -333,6 +314,7 @@ export default function Home() {
                   aria-label="Document content"
                   ref={textareaRef}
                   value={content}
+                  disabled={roomStatus !== "synced"}
                   onChange={(event) => {
                     setSaved(false);
                     if (roomRef.current)
@@ -346,7 +328,10 @@ export default function Home() {
                 <span>English (US)</span>
                 <span className="footer-spacer" />
                 <span>
-                  <span className="green-check">✓</span> All changes synced
+                  <span className="green-check">✓</span>{" "}
+                  {roomStatus === "synced"
+                    ? "Yjs update persisted by server"
+                    : "Waiting for Yjs server"}
                 </span>
               </div>
             </article>
@@ -464,9 +449,9 @@ export default function Home() {
             <span className="eyebrow">The learning map</span>
             <h2 id="learn-title">How this document actually syncs</h2>
             <p className="learn-intro">
-              This app has a real editable textarea backed by Yjs. The current
-              deployment uses browser tabs because no remote WebSocket URL is
-              configured.
+              This app has a real editable textarea backed by Yjs. Every edit
+              must reach the persistent Yjs WebSocket server before the editor
+              becomes editable.
             </p>
             <div className="map-grid">
               <div className="map-card">
@@ -489,17 +474,16 @@ export default function Home() {
                 <span className="map-number">03</span>
                 <b>CRDT transport</b>
                 <p>
-                  Browser tabs exchange Yjs updates through BroadcastChannel.
-                  Different devices need a hosted y-websocket service.
+                  WebsocketProvider sends Yjs updates to the room server.
+                  BroadcastChannel is not the source of truth.
                 </p>
               </div>
               <div className="map-card">
                 <span className="map-number">04</span>
                 <b>Persistence and identity</b>
                 <p>
-                  Vercel serves the room API. Supabase stores rooms when its
-                  server environment variables are configured; it is not the
-                  CRDT transport.
+                  The WebSocket server persists Yjs updates with LevelDB. Vercel
+                  serves the UI and health API; it does not store keystrokes.
                 </p>
               </div>
             </div>

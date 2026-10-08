@@ -2,22 +2,11 @@
 
 Syncroom no longer depends on OnlyOffice. OnlyOffice is a document server product with deployment and licensing considerations. This project now uses Yjs, an open source CRDT library, for the collaborative document model.
 
-## What works without any account
+## The required collaboration path
 
-The editor creates a `Y.Doc` with a shared `Y.Text` named `document`. Every local edit becomes a Yjs update. The update is applied to other tabs through the browser `BroadcastChannel` API and the latest text is persisted in `localStorage`.
+The editor creates a `Y.Doc` with a shared `Y.Text` named `document`. Every edit becomes a Yjs CRDT update and is sent through `WebsocketProvider` to the server. The browser never uses `localStorage` as document persistence.
 
-To test it:
-
-1. Run `pnpm dev`.
-2. Open the app in two tabs in the same browser.
-3. Edit the document in either tab.
-4. Confirm that both tabs converge on the same text.
-
-This is a real CRDT flow, but `BroadcastChannel` only reaches tabs in the same browser profile. It is intentionally free and local.
-
-## Remote collaboration across devices
-
-For different people and devices, this repository includes a small self hosted Yjs websocket service in `sync-server/`. The common provider is `y-websocket`:
+The included server uses `@y/websocket-server` and LevelDB persistence:
 
 ```bash
 cd sync-server
@@ -31,17 +20,19 @@ Run the provider as a separate Node process or container. It should expose a pub
 ws://localhost:1234
 ```
 
-Set it in Vercel:
+Set it in `.env.local` for local development or in Vercel:
 
 ```env
 NEXT_PUBLIC_YJS_WEBSOCKET_URL=wss://sync.example.com
 ```
 
-The app already uses `WebsocketProvider` when `NEXT_PUBLIC_YJS_WEBSOCKET_URL` is set. Without that variable it uses `BroadcastChannel` for same browser tabs.
+The app requires this variable. Without it, the editor is locked and reports that the WebSocket server is required. This fail closed behavior avoids presenting unsaved local text as a collaborative document.
+
+The server uses `YPERSISTENCE=./data` by default. A reconnect or server restart restores the Yjs document from that LevelDB directory. The host must provide durable disk storage for persistence across machine or container replacement.
 
 ## Deploy the websocket server for free on Render
 
-Render supports WebSockets on web services. Its free service may sleep when idle, so it is suitable for learning and demos rather than guaranteed production availability.
+Render supports WebSockets on web services. Its free service may sleep when idle, and its ephemeral filesystem must not be used for durable documents. Use a host with a persistent disk for the `./data` directory.
 
 1. Push this repository to GitHub.
 2. Create a Render account and choose **New**, **Blueprint**.
@@ -57,6 +48,8 @@ NEXT_PUBLIC_YJS_WEBSOCKET_URL=wss://syncroom-yjs.onrender.com
 
 8. Redeploy the Next app.
 
+If the hosting plan does not provide persistent disk, it can still demonstrate live CRDT transport but it does not satisfy durable document storage. Do not call that deployment production persistent.
+
 The same Yjs room name is used by every client, so `quiet-room` is shared across devices. In production, derive it from a document ID and authorize membership before allowing a connection.
 
 ## Other free hosting choices
@@ -67,7 +60,7 @@ The same Yjs room name is used by every client, so `quiet-room` is shared across
 
 Render is the simplest path for this repository because `render.yaml` is already included.
 
-Vercel serverless functions are not a good place to run a long lived WebSocket server. Host the tiny Yjs provider on a small VPS, Fly.io, Render, Railway, or another service that supports persistent WebSockets. The provider can be open source and self hosted, so there is no OnlyOffice license involved.
+Vercel serverless functions are not a good place to run a long lived WebSocket server. Host the Yjs provider on a small VPS, Fly.io, Render with persistent disk, Railway with a persistent volume, or another service that supports both persistent WebSockets and durable storage. The provider is open source, so there is no OnlyOffice license involved.
 
 ## Supabase's role
 

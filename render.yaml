@@ -9,3 +9,5 @@ services:
     envVars:
       - key: PORT
         value: 1234
+      - key: YPERSISTENCE
+        value: ./data

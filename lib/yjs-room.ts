@@ -4,84 +4,61 @@ import { WebsocketProvider } from "y-websocket";
 export type RoomConnection = {
   doc: Y.Doc;
   text: Y.Text;
-  channel: BroadcastChannel | null;
-  provider: WebsocketProvider | null;
+  provider: WebsocketProvider;
   disconnect: () => void;
 };
 
-export function connectToLocalRoom(
+export function connectToRoom(
   roomName: string,
   initialValue: string,
   onText: (value: string) => void,
+  onStatus: (
+    status: "connecting" | "connected" | "synced" | "disconnected",
+  ) => void,
 ): RoomConnection {
+  const remoteUrl = process.env.NEXT_PUBLIC_YJS_WEBSOCKET_URL;
+  if (!remoteUrl) {
+    throw new Error(
+      "NEXT_PUBLIC_YJS_WEBSOCKET_URL is required for collaboration",
+    );
+  }
   const doc = new Y.Doc();
   const text = doc.getText("document");
-  const remoteUrl = process.env.NEXT_PUBLIC_YJS_WEBSOCKET_URL;
-  const provider = remoteUrl
-    ? new WebsocketProvider(remoteUrl, roomName, doc)
-    : null;
-  const channel =
-    provider || typeof BroadcastChannel === "undefined"
-      ? null
-      : new BroadcastChannel(`syncroom:${roomName}`);
+  const provider = new WebsocketProvider(remoteUrl, roomName, doc);
   let hydrated = false;
 
-  const hydrate = () => {
+  const hydrate = (synced: boolean) => {
+    if (!synced) return;
     if (text.length === 0 && initialValue)
       doc.transact(() => text.insert(0, initialValue), "hydrate");
     hydrated = true;
     onText(text.toString());
+    onStatus("synced");
   };
 
-  const onUpdate = (update: Uint8Array, origin: unknown) => {
-    if (origin !== "remote" && hydrated) {
-      channel?.postMessage(update);
-      window.localStorage.setItem(`syncroom:${roomName}`, text.toString());
-    }
+  const onUpdate = (_update: Uint8Array, _origin: unknown) => {
+    if (!hydrated) return;
     onText(text.toString());
   };
-  const onMessage = (event: MessageEvent<ArrayBuffer | Uint8Array>) => {
-    const update =
-      event.data instanceof Uint8Array
-        ? event.data
-        : new Uint8Array(event.data);
-    Y.applyUpdate(doc, update, "remote");
-  };
-  const onStorage = (event: StorageEvent) => {
-    const nextValue = event.newValue;
-    if (
-      event.key === `syncroom:${roomName}` &&
-      nextValue !== null &&
-      hydrated &&
-      nextValue !== text.toString()
-    ) {
-      doc.transact(() => {
-        text.delete(0, text.length);
-        text.insert(0, nextValue);
-      }, "remote");
-    }
-  };
+  const onProviderStatus = ({
+    status,
+  }: {
+    status: "connecting" | "connected" | "disconnected";
+  }) => onStatus(status);
   doc.on("update", onUpdate);
-  channel?.addEventListener("message", onMessage);
-  window.addEventListener("storage", onStorage);
-  if (provider) {
-    provider.on("sync", hydrate);
-    onText(initialValue);
-  } else {
-    hydrate();
-  }
+  provider.on("status", onProviderStatus);
+  provider.on("sync", hydrate);
+  onStatus("connecting");
+  onText(initialValue);
 
   return {
     doc,
     text,
-    channel,
     provider,
     disconnect: () => {
       doc.off("update", onUpdate);
-      channel?.removeEventListener("message", onMessage);
-      window.removeEventListener("storage", onStorage);
-      channel?.close();
-      provider?.destroy();
+      provider.off("status", onProviderStatus);
+      provider.destroy();
       doc.destroy();
     },
   };

@@ -10,7 +10,7 @@ Live demo: [syncroom-omega.vercel.app](https://syncroom-omega.vercel.app)
 
 Next.js, React, TypeScript, Yjs, CRDTs, Supabase Auth, Biome, and a self hosted Yjs WebSocket provider.
 
-Syncroom is a small Vercel ready learning sandbox for collaborative documents. The current demo keeps document state in `localStorage` so it works without credentials and lets you explore the editor, presence, comments, and learning map immediately.
+Syncroom is a small Vercel ready learning sandbox for collaborative documents. The document editor uses a persistent Yjs WebSocket server as its only source of truth. It does not silently fall back to `localStorage` or a browser only demo.
 
 ## Start immediately
 
@@ -19,7 +19,19 @@ pnpm install
 pnpm dev
 ```
 
-Open `http://localhost:3000`. No `.env` file is required for demo mode. Copy `.env.example` to `.env.local` only when connecting Supabase.
+Start the WebSocket server first, then open `http://localhost:3000`:
+
+```bash
+cd sync-server
+npm install
+npm start
+```
+
+In another terminal, copy `.env.example` to `.env.local` and set:
+
+```env
+NEXT_PUBLIC_YJS_WEBSOCKET_URL=ws://localhost:1234
+```
 
 For the complete free collaboration setup, see [YJS_SETUP.md](YJS_SETUP.md).
 
@@ -29,12 +41,12 @@ For the complete free collaboration setup, see [YJS_SETUP.md](YJS_SETUP.md).
 | --- | --- | --- |
 | `NEXT_PUBLIC_SUPABASE_URL` | No | Supabase project URL |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | No | Supabase browser key |
-| `SUPABASE_SERVICE_ROLE_KEY` | No | Server only key for Vercel room persistence |
-| `NEXT_PUBLIC_YJS_WEBSOCKET_URL` | No | Optional remote Yjs websocket provider |
+| `SUPABASE_SERVICE_ROLE_KEY` | No | Server only key for optional room metadata |
+| `NEXT_PUBLIC_YJS_WEBSOCKET_URL` | Yes | Persistent Yjs WebSocket provider |
 
 When both Supabase values exist, the account modal uses Supabase magic link authentication. When either value is missing, it closes in local demo mode. The app never expects a service role key in the browser.
 
-The editor uses a real Yjs `Y.Doc` and `Y.Text`. It synchronizes tabs in the same browser with CRDT updates over `BroadcastChannel` and persists the current text locally. No OnlyOffice license or external document server is required.
+The editor uses a real Yjs `Y.Doc` and `Y.Text`. `WebsocketProvider` sends CRDT updates to the server, and the server persists them in LevelDB. No OnlyOffice license or external document server is required.
 
 ## Vercel backend
 
@@ -46,16 +58,18 @@ The Next.js app includes deployed serverless routes:
 | `GET /api/rooms/:roomId` | Loads a room document when Supabase is configured |
 | `PUT /api/rooms/:roomId` | Saves a room document when Supabase is configured |
 
-The live demo is usable immediately in `local-demo` mode. In that mode the browser editor remains editable and local changes are stored in the browser, while the Vercel API reports that durable persistence is not configured. To enable durable room storage:
+The Vercel UI is intentionally not editable until `NEXT_PUBLIC_YJS_WEBSOCKET_URL` points to a reachable server. This prevents false claims that a document is saved when it is not. To enable the complete production path:
 
 1. Create a Supabase project.
 2. Run [`supabase/schema.sql`](supabase/schema.sql) in the Supabase SQL editor.
 3. In Vercel project settings, add `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` for Preview and Production.
-4. Redeploy the project.
+4. Deploy `sync-server` to a WebSocket capable host with persistent disk.
+5. Add `NEXT_PUBLIC_YJS_WEBSOCKET_URL=wss://your-host.example.com` to Vercel.
+6. Redeploy the project.
 
 `SUPABASE_SERVICE_ROLE_KEY` is read only by the server route and must never be prefixed with `NEXT_PUBLIC_` or committed. The browser only needs the public URL and anon key for the optional magic link login modal.
 
-The Vercel API is intentionally separate from realtime transport. Vercel serverless functions handle health checks and room persistence; a long lived Yjs websocket provider must run on a WebSocket capable host such as Render. See [YJS_SETUP.md](YJS_SETUP.md) for the free deployment path.
+The Vercel API is intentionally separate from realtime transport. Vercel serves the UI and health check; the long lived Yjs WebSocket server owns document updates and LevelDB persistence. See [YJS_SETUP.md](YJS_SETUP.md) for deployment requirements.
 
 ## Verification commands
 
@@ -71,7 +85,7 @@ The same commands run in `.github/workflows/ci.yml` on pushes to `main` and on p
 
 ## What is real and what is intentionally simulated
 
-The editor, local persistence, room shell, presence cues, comments, activity view, invite preview, responsive layout, Supabase browser client seam, and Yjs CRDT room are implemented. The current no cost room syncs tabs on one browser. A self hosted Yjs websocket provider is the next step for collaborators on different devices. Presence and comments are sample room data.
+The editor, persistent Yjs WebSocket room, CRDT updates, room shell, presence cues, comments, activity view, invite preview, responsive layout, and Supabase browser client seam are implemented. Presence and comments are sample room data; the document itself is server backed.
 
 The production learning path is:
 

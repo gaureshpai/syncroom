@@ -3,9 +3,10 @@
   "private": true,
   "version": "0.1.0",
   "scripts": {
-    "start": "y-websocket"
+    "start": "node server.mjs"
   },
   "dependencies": {
-    "@y/websocket-server": "latest"
+    "@y/websocket-server": "0.1.0",
+    "y-leveldb": "0.2.0"
   }
 }
