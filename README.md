@@ -1,0 +1,57 @@
+# Syncroom
+
+Syncroom is a small Vercel ready learning sandbox for collaborative documents. The current demo keeps document state in `localStorage` so it works without credentials and lets you explore the editor, presence, comments, and learning map immediately.
+
+## Start immediately
+
+```bash
+pnpm install
+pnpm dev
+```
+
+Open `http://localhost:3000`. No `.env` file is required for demo mode. Copy `.env.example` to `.env.local` only when connecting Supabase.
+
+For the complete free collaboration setup, see [YJS_SETUP.md](YJS_SETUP.md).
+
+## Environment variables
+
+| Variable | Required for demo | Purpose |
+| --- | --- | --- |
+| `NEXT_PUBLIC_SUPABASE_URL` | No | Supabase project URL |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | No | Supabase browser key |
+| `NEXT_PUBLIC_YJS_WEBSOCKET_URL` | No | Optional remote Yjs websocket provider |
+
+When both Supabase values exist, the account modal uses Supabase magic link authentication. When either value is missing, it closes in local demo mode. The app never expects a service role key in the browser.
+
+The editor uses a real Yjs `Y.Doc` and `Y.Text`. It synchronizes tabs in the same browser with CRDT updates over `BroadcastChannel` and persists the current text locally. No OnlyOffice license or external document server is required.
+
+## Verification commands
+
+```bash
+pnpm check        # TypeScript
+pnpm lint         # Biome linter
+pnpm format:check # Biome formatter validation
+pnpm test         # Dependency free UI contract smoke test
+pnpm build        # Production build
+```
+
+The same commands run in `.github/workflows/ci.yml` on pushes to `main` and on pull requests. Vercel can deploy this project with the default Next.js build settings.
+
+## What is real and what is intentionally simulated
+
+The editor, local persistence, room shell, presence cues, comments, activity view, invite preview, responsive layout, Supabase browser client seam, and Yjs CRDT room are implemented. The current no cost room syncs tabs on one browser. A self hosted Yjs websocket provider is the next step for collaborators on different devices. Presence and comments are sample room data.
+
+The production learning path is:
+
+1. Keep the Yjs `Y.Doc` and `Y.Text` as the source of collaborative truth.
+2. Connect Yjs to a self hosted `y-websocket` provider for different devices.
+3. Use Supabase Auth identity for each collaborator.
+4. Add Yjs awareness for live cursors, presence, and selections.
+
+The important boundary is intentional: Vercel serverless functions are a good fit for auth and persistence, but a long lived websocket process should be hosted by a realtime provider.
+
+## Commands
+
+Run `pnpm install`, then `pnpm dev`.
+
+Run `pnpm check`, `pnpm test`, and `pnpm build` before deployment.

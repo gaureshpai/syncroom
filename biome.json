@@ -1,0 +1,21 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.5.15/schema.json",
+  "files": {
+    "includes": ["**", "!**/.next", "!**/node_modules", "!**/output"]
+  },
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineEnding": "lf"
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended",
+      "a11y": { "noSvgWithoutTitle": "off", "useButtonType": "off" },
+      "style": { "noDescendingSpecificity": "off", "useTemplate": "off" },
+      "suspicious": { "noTemplateCurlyInString": "off" }
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "name": "syncroom-yjs-server",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "start": "y-websocket"
+  },
+  "dependencies": {
+    "@y/websocket-server": "latest"
+  }
+}

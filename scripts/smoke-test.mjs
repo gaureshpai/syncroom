@@ -1,0 +1,53 @@
+import { readFile } from "node:fs/promises";
+
+const page = await readFile(
+  new URL("../app/page.tsx", import.meta.url),
+  "utf8",
+);
+const css = await readFile(
+  new URL("../app/globals.css", import.meta.url),
+  "utf8",
+);
+const env = await readFile(new URL("../.env.example", import.meta.url), "utf8");
+const yjsRoom = await readFile(
+  new URL("../lib/yjs-room.ts", import.meta.url),
+  "utf8",
+);
+const yjsGuide = await readFile(
+  new URL("../YJS_SETUP.md", import.meta.url),
+  "utf8",
+);
+const checks = [
+  ["document editor", page.includes('aria-label="Document content"')],
+  [
+    "local persistence",
+    yjsRoom.includes("localStorage.setItem(`syncroom:${roomName}`"),
+  ],
+  ["invite flow", page.includes("Invite people")],
+  [
+    "learning map",
+    page.includes("Yjs document") && page.includes("CRDT merge"),
+  ],
+  [
+    "Supabase seam",
+    (
+      await readFile(new URL("../lib/supabase.ts", import.meta.url), "utf8")
+    ).includes("createBrowserClient"),
+  ],
+  [
+    "Yjs CRDT room",
+    yjsRoom.includes("Y.Doc") &&
+      yjsRoom.includes("Y.applyUpdate") &&
+      page.includes("replaceRoomText"),
+  ],
+  ["Yjs environment", env.includes("NEXT_PUBLIC_YJS_WEBSOCKET_URL")],
+  [
+    "Yjs guide",
+    yjsGuide.includes("BroadcastChannel") && yjsGuide.includes("websocket"),
+  ],
+  ["responsive layout", css.includes("@media (max-width: 600px)")],
+];
+const failed = checks.filter(([, result]) => !result);
+for (const [name, result] of checks)
+  console.log(`${result ? "PASS" : "FAIL"} ${name}`);
+if (failed.length) process.exitCode = 1;
