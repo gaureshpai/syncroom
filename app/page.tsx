@@ -5,6 +5,7 @@ import type { AuthChangeEvent, Session, User } from "@supabase/supabase-js";
 import { getSupabaseBrowserClient } from "../lib/supabase";
 import {
   connectToRoom,
+  replaceRoomTitle,
   replaceRoomText,
   type RoomConnection,
 } from "../lib/yjs-room";
@@ -505,6 +506,7 @@ function Workspace({
 }) {
   const supabase = getSupabaseBrowserClient();
   const [content, setContent] = useState("");
+  const [titleDraft, setTitleDraft] = useState(room.title);
   const [roomStatus, setRoomStatus] = useState<
     "connecting" | "connected" | "synced" | "disconnected" | "error"
   >("connecting");
@@ -516,6 +518,7 @@ function Workspace({
   const [inviteStatus, setInviteStatus] = useState("");
   const [inviteBusy, setInviteBusy] = useState(false);
   const roomRef = useRef<RoomConnection | null>(null);
+  const titleRef = useRef(room.title);
   const editTimer = useRef<number | undefined>(undefined);
   const wordCount = useMemo(
     () => (content.trim() ? content.trim().split(/\s+/).length : 0),
@@ -524,10 +527,23 @@ function Workspace({
 
   useEffect(() => {
     if (!supabase) return;
-    const connection = connectToRoom(room.id, "", setContent, (status) => {
-      setRoomStatus(status);
-      setSaved(status === "synced");
-    });
+    const connection = connectToRoom(
+      room.id,
+      "",
+      (nextContent) =>
+        setContent((currentContent) =>
+          currentContent === nextContent ? currentContent : nextContent,
+        ),
+      (status) => {
+        setRoomStatus(status);
+        setSaved(status === "synced");
+      },
+      room.title,
+      (nextTitle) => {
+        titleRef.current = nextTitle;
+        setTitleDraft(nextTitle);
+      },
+    );
     roomRef.current = connection;
     return () => {
       if (editTimer.current) window.clearTimeout(editTimer.current);
@@ -535,6 +551,11 @@ function Workspace({
       roomRef.current = null;
     };
   }, [room.id, supabase]);
+
+  useEffect(() => {
+    titleRef.current = room.title;
+    setTitleDraft(room.title);
+  }, [room.id]);
 
   async function refresh() {
     if (!supabase) return;
@@ -559,6 +580,23 @@ function Workspace({
       await refresh();
     }, 900);
   }
+  function saveTitle() {
+    const nextTitle = titleDraft.trim();
+    if (!roomRef.current || roomStatus !== "synced") return;
+    if (nextTitle.length < 2 || nextTitle.length > 80) {
+      setTitleDraft(titleRef.current);
+      return;
+    }
+    if (nextTitle !== titleRef.current) {
+      titleRef.current = nextTitle;
+      replaceRoomTitle(roomRef.current, nextTitle);
+      void supabase?.rpc("record_room_event", {
+        p_room_id: room.id,
+        p_action: "room_renamed",
+        p_details: { title: nextTitle },
+      });
+    }
+  }
   async function copyInvite() {
     await navigator.clipboard?.writeText(
       "Join my Syncroom room. Code: " +
@@ -571,29 +609,40 @@ function Workspace({
   }
   async function sendInvite(event: React.FormEvent) {
     event.preventDefault();
-    if (!supabase || !inviteEmail.includes("@")) return;
+    const emails = Array.from(
+      new Set(
+        inviteEmail
+          .split(/[\s,;]+/)
+          .map((value) => value.trim().toLowerCase())
+          .filter((value) => value.includes("@")),
+      ),
+    );
+    if (!supabase || emails.length === 0) return;
     setInviteBusy(true);
     setInviteStatus("");
     const { data: sessionData } = await supabase.auth.getSession();
-    const response = await fetch("/api/invites/email", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${sessionData.session?.access_token ?? ""}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ roomId: room.id, email: inviteEmail.trim() }),
-    });
-    const result = (await response.json()) as {
-      error?: string;
-      email?: string;
-    };
-    if (!response.ok) {
-      setInviteStatus(result.error ?? "Could not send the invite.");
-    } else {
-      setInviteStatus(`Invite email sent to ${result.email}.`);
-      setInviteEmail("");
-      await refresh();
+    let sent = 0;
+    const failed: string[] = [];
+    for (const email of emails) {
+      const response = await fetch("/api/invites/email", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${sessionData.session?.access_token ?? ""}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ roomId: room.id, email }),
+      });
+      const result = (await response.json()) as { error?: string };
+      if (response.ok) sent += 1;
+      else failed.push(`${email}: ${result.error ?? "could not send"}`);
     }
+    setInviteStatus(
+      failed.length === 0
+        ? `${sent} invite${sent === 1 ? "" : "s"} sent.`
+        : `${sent} sent. ${failed.join("; ")}`,
+    );
+    if (failed.length === 0) setInviteEmail("");
+    await refresh();
     setInviteBusy(false);
   }
   async function signOut() {
@@ -622,7 +671,7 @@ function Workspace({
           <span className="brand-mark">◒</span> syncroom
         </a>
         <div className="room-label">
-          <span className="live-dot" /> {room.title}{" "}
+          <span className="live-dot" /> {titleDraft}{" "}
           <span className="room-id">{room.id}</span>
         </div>
         <div className="top-actions">
@@ -735,7 +784,20 @@ function Workspace({
                 <div className="paper-meta">
                   PRIVATE ROOM <span>•</span> YJS CRDT DOCUMENT
                 </div>
-                <h1>{room.title}</h1>
+                <input
+                  className="document-title"
+                  aria-label="Project name"
+                  value={titleDraft}
+                  maxLength={80}
+                  onChange={(event) => setTitleDraft(event.target.value)}
+                  onBlur={saveTitle}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      event.currentTarget.blur();
+                    }
+                  }}
+                />
                 <p className="editor-hint">
                   {roomStatus === "synced"
                     ? "Start typing. Other members will see Yjs updates in real time."
@@ -943,21 +1005,22 @@ function Workspace({
             <span className="brand-mark large">↗</span>
             <h2 id="share-title">Share room access</h2>
             <p>
-              Invite someone by email. They receive a Supabase sign in link and
-              join this room automatically after authentication.
+              Add as many people as you need. Separate email addresses with
+              commas, spaces, or new lines; each person receives a secure invite
+              and joins this room after authentication.
             </p>
             <form onSubmit={sendInvite}>
-              <Label htmlFor="invite-email">Invite by email</Label>
+              <Label htmlFor="invite-email">Add people</Label>
               <Input
                 id="invite-email"
-                type="email"
+                type="text"
                 value={inviteEmail}
                 onChange={(event) => setInviteEmail(event.target.value)}
-                placeholder="person@example.com"
+                placeholder="person@example.com, teammate@example.com"
                 required
               />
               <Button className="full" type="submit" disabled={inviteBusy}>
-                {inviteBusy ? "Sending invite" : "Send email invite"}
+                {inviteBusy ? "Sending invites" : "Send invites"}
               </Button>
             </form>
             {inviteStatus && (
@@ -969,6 +1032,20 @@ function Workspace({
                 {inviteStatus}
               </p>
             )}
+            <div className="share-members">
+              <b>People with access</b>
+              {room.members.map((member) => (
+                <div className="presence" key={member.id}>
+                  <span className="avatar avatar-blue small">
+                    {initials(member.email)}
+                  </span>
+                  <span>
+                    <b>{displayName(member.email)}</b>
+                    <small>{member.role}</small>
+                  </span>
+                </div>
+              ))}
+            </div>
             <div className="credential-row">
               <span>Room code</span>
               <code>{room.id}</code>

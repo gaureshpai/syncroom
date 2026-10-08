@@ -458,6 +458,37 @@ select:focus-visible {
   margin: 16px 0 28px;
   font-weight: 600;
 }
+.document-title {
+  display: block;
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid transparent;
+  outline: 0;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  font-size: 30px;
+  letter-spacing: -0.04em;
+  line-height: 36px;
+  margin: 16px 0 28px;
+  font-weight: 600;
+}
+.document-title:hover,
+.document-title:focus {
+  border-bottom-color: var(--line);
+}
+.share-members {
+  display: grid;
+  gap: 10px;
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.share-members > b {
+  color: var(--ink);
+  font-size: 13px;
+}
 .editor-hint {
   color: #9da3a9;
   font-size: 12px;

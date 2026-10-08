@@ -87,7 +87,10 @@ const checks = [
     "Yjs CRDT room",
     yjsRoom.includes("Y.Doc") &&
       yjsRoom.includes("SupabaseProvider") &&
-      page.includes("replaceRoomText"),
+      yjsRoom.includes("replaceRoomTitle") &&
+      yjsRoom.includes('getMap<string>("metadata")') &&
+      page.includes("replaceRoomText") &&
+      page.includes('aria-label="Project name"'),
   ],
   [
     "Supabase environment",
@@ -108,6 +111,12 @@ const checks = [
       inviteRoute.includes("api.resend.com/emails") &&
       page.includes("accept_room_invite") &&
       schema.includes("create or replace function public.accept_room_invite"),
+  ],
+  [
+    "multi member sharing",
+    page.includes("split(/[\\s,;]+/)") &&
+      page.includes("People with access") &&
+      page.includes("Send invites"),
   ],
   [
     "branded email",
