@@ -2,8 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 
-const siteUrl =
-  process.env.NEXT_PUBLIC_SITE_URL ?? "https://syncroom-omega.vercel.app";
+const authRedirectUrl = "https://syncroom-omega.vercel.app";
 
 function jsonError(message: string, status = 400) {
   return NextResponse.json({ error: message }, { status });
@@ -66,7 +65,7 @@ export async function POST(request: Request) {
     await admin.auth.admin.generateLink({
       type: "magiclink",
       email,
-      options: { redirectTo: `${siteUrl}/?inviteToken=${rawToken}` },
+      options: { redirectTo: `${authRedirectUrl}/?inviteToken=${rawToken}` },
     });
   if (linkError || !linkData.properties?.action_link) {
     return jsonError(
@@ -85,7 +84,7 @@ export async function POST(request: Request) {
       from,
       to: [email],
       subject: "You have been invited to a Syncroom room",
-      html: `<!doctype html><html lang="en"><body style="margin:0;background:#f6f8f7;color:#17211c;font-family:Arial,sans-serif"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="padding:40px 16px"><tr><td align="center"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#fff;border:1px solid #dce7e0;border-radius:12px;padding:40px"><tr><td><img src="${siteUrl}/icon.svg" width="48" height="48" alt="Syncroom" style="display:block;border-radius:12px;margin-bottom:24px"><p style="margin:0 0 8px;color:#128c55;font-size:12px;font-weight:bold;letter-spacing:1.5px;text-transform:uppercase">Syncroom</p><h1 style="margin:0 0 16px;font-size:28px;line-height:1.2">You have been invited</h1><p style="margin:0 0 24px;color:#6d7b73;font-size:15px;line-height:1.6">Open the secure link below to join the shared room. Your account will be signed in and the invitation accepted in one step.</p><a href="${linkData.properties.action_link}" style="display:inline-block;background:#128c55;color:#fff;text-decoration:none;border-radius:8px;padding:12px 18px;font-size:14px;font-weight:bold">Join the room</a><p style="margin:28px 0 0;color:#7b8a81;font-size:12px;line-height:1.5">If you did not expect this invitation, you can ignore this email.</p></td></tr></table></td></tr></table></body></html>`,
+      html: `<!doctype html><html lang="en"><body style="margin:0;background:#f6f8f7;color:#17211c;font-family:Arial,sans-serif"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="padding:40px 16px"><tr><td align="center"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#fff;border:1px solid #dce7e0;border-radius:12px;padding:40px"><tr><td><img src="${authRedirectUrl}/icon.svg" width="48" height="48" alt="Syncroom" style="display:block;border-radius:12px;margin-bottom:24px"><p style="margin:0 0 8px;color:#128c55;font-size:12px;font-weight:bold;letter-spacing:1.5px;text-transform:uppercase">Syncroom</p><h1 style="margin:0 0 16px;font-size:28px;line-height:1.2">You have been invited</h1><p style="margin:0 0 24px;color:#6d7b73;font-size:15px;line-height:1.6">Open the secure link below to join the shared room. Your account will be signed in and the invitation accepted in one step.</p><a href="${linkData.properties.action_link}" style="display:inline-block;background:#128c55;color:#fff;text-decoration:none;border-radius:8px;padding:12px 18px;font-size:14px;font-weight:bold">Join the room</a><p style="margin:28px 0 0;color:#7b8a81;font-size:12px;line-height:1.5">If you did not expect this invitation, you can ignore this email.</p></td></tr></table></td></tr></table></body></html>`,
     }),
   });
   if (!emailResponse.ok) {

@@ -53,8 +53,7 @@ function Icon({ children }: { children: React.ReactNode }) {
     </span>
   );
 }
-const siteUrl =
-  process.env.NEXT_PUBLIC_SITE_URL ?? "https://syncroom-omega.vercel.app";
+const authRedirectUrl = "https://syncroom-omega.vercel.app";
 
 export default function Home() {
   const supabase = getSupabaseBrowserClient();
@@ -186,7 +185,7 @@ function AuthScreen({ unavailable = false }: { unavailable?: boolean }) {
     setBusy(true);
     const { error } = await supabase.auth.signInWithOtp({
       email: email.trim(),
-      options: { emailRedirectTo: siteUrl },
+      options: { emailRedirectTo: authRedirectUrl },
     });
     setBusy(false);
     if (error) setStatus(error.message);
@@ -229,7 +228,8 @@ function AuthScreen({ unavailable = false }: { unavailable?: boolean }) {
               {String(secondsLeft % 60).padStart(2, "0")}
             </div>
             <p className="inline-note">
-              The link opens Syncroom at {siteUrl.replace("https://", "")}.
+              The link opens Syncroom at{" "}
+              {authRedirectUrl.replace("https://", "")}.
             </p>
             <Button
               variant="ghost"
