@@ -23,7 +23,7 @@ Copy `.env.example` to `.env.local` and set:
 
 ```env
 NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
-NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
+NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=your-publishable-key
 ```
 
 Run `pnpm dev` and open `http://localhost:3000`. The SQL setup is in
@@ -36,7 +36,8 @@ For the complete free collaboration setup, see [YJS_SETUP.md](YJS_SETUP.md).
 | Variable | Required for demo | Purpose |
 | --- | --- | --- |
 | `NEXT_PUBLIC_SUPABASE_URL` | No | Supabase project URL |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | No | Supabase browser key |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | No | Preferred Supabase browser key |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | No | Legacy browser-key fallback |
 | `SUPABASE_SERVICE_ROLE_KEY` | No | Server only key for optional room metadata |
 
 When both Supabase values exist, the account modal uses Supabase magic link authentication. When either value is missing, it closes in local demo mode. The app never expects a service role key in the browser.
@@ -57,7 +58,7 @@ The Vercel UI is intentionally not editable until Supabase Realtime and persiste
 
 1. Create a Supabase project.
 2. Run [`supabase/schema.sql`](supabase/schema.sql) in the Supabase SQL editor.
-3. In Vercel project settings, add `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` for Preview and Production.
+3. In Vercel project settings, add `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` for Preview and Production. Add the service-role key only if you use the optional server-side room metadata route.
 4. Add the two public Supabase variables to Vercel.
 5. Redeploy the project.
 

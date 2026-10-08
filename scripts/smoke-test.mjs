@@ -59,7 +59,8 @@ const checks = [
   [
     "Supabase environment",
     env.includes("NEXT_PUBLIC_SUPABASE_URL") &&
-      env.includes("NEXT_PUBLIC_SUPABASE_ANON_KEY"),
+      (env.includes("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY") ||
+        env.includes("NEXT_PUBLIC_SUPABASE_ANON_KEY")),
   ],
   [
     "Yjs guide",

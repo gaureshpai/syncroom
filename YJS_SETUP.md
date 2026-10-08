@@ -14,7 +14,7 @@ Yjs updates and stores the full Yjs document state in Supabase Postgres.
 
 ```env
 NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
-NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
+NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=your-publishable-key
 ```
 
 6. Start the app with `pnpm dev`.
@@ -29,7 +29,7 @@ Production, then redeploy. No custom WebSocket server URL is needed:
 
 ```env
 NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
-NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
+NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=your-publishable-key
 ```
 
 Supabase Realtime is the WebSocket transport. Supabase Postgres is the durable
