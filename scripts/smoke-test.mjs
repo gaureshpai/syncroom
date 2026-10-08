@@ -77,6 +77,12 @@ const checks = [
       page.includes("getSession()"),
   ],
   [
+    "password auth",
+    page.includes("signInWithPassword") &&
+      page.includes("Create account") &&
+      /Email verification is only\s+required/.test(page),
+  ],
+  [
     "Yjs CRDT room",
     yjsRoom.includes("Y.Doc") &&
       yjsRoom.includes("SupabaseProvider") &&

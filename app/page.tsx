@@ -167,7 +167,10 @@ function LoadingScreen({ label }: { label: string }) {
 
 function AuthScreen({ unavailable = false }: { unavailable?: boolean }) {
   const supabase = getSupabaseBrowserClient();
+  const [mode, setMode] = useState<"sign-in" | "sign-up">("sign-in");
   const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [passwordConfirmation, setPasswordConfirmation] = useState("");
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [sentEmail, setSentEmail] = useState("");
@@ -179,8 +182,36 @@ function AuthScreen({ unavailable = false }: { unavailable?: boolean }) {
     }, 1000);
     return () => window.clearInterval(timer);
   }, [sentEmail]);
-  async function signIn(event: React.FormEvent) {
+  async function submitAuth(event: React.FormEvent) {
     event.preventDefault();
+    if (!supabase || !email.includes("@") || password.length < 8) return;
+    if (mode === "sign-up" && password !== passwordConfirmation) {
+      setStatus("Passwords do not match.");
+      return;
+    }
+    setBusy(true);
+    setStatus("");
+    const result =
+      mode === "sign-in"
+        ? await supabase.auth.signInWithPassword({
+            email: email.trim(),
+            password,
+          })
+        : await supabase.auth.signUp({
+            email: email.trim(),
+            password,
+            options: { emailRedirectTo: authRedirectUrl },
+          });
+    setBusy(false);
+    if (result.error) setStatus(result.error.message);
+    else if (mode === "sign-up" && !result.data.session) {
+      setSentEmail(email.trim());
+      setSecondsLeft(300);
+    } else {
+      setStatus("Signed in.");
+    }
+  }
+  async function sendLegacyLink() {
     if (!supabase || !email.includes("@")) return;
     setBusy(true);
     const { error } = await supabase.auth.signInWithOtp({
@@ -195,6 +226,20 @@ function AuthScreen({ unavailable = false }: { unavailable?: boolean }) {
       setStatus("");
     }
   }
+  async function resetPassword() {
+    if (!supabase || !email.includes("@")) {
+      setStatus("Enter your email address first.");
+      return;
+    }
+    setBusy(true);
+    const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+      redirectTo: authRedirectUrl,
+    });
+    setBusy(false);
+    setStatus(
+      error ? error.message : "Check your inbox for a password reset link.",
+    );
+  }
   return (
     <main className="auth-screen">
       <Card className="auth-card">
@@ -202,9 +247,8 @@ function AuthScreen({ unavailable = false }: { unavailable?: boolean }) {
         <span className="eyebrow">Private collaborative rooms</span>
         <h1>Sign in before you start a room.</h1>
         <p className="auth-intro">
-          Syncroom uses your Supabase identity to protect room membership.
-          Create a room, share its code and password, then edit together through
-          Yjs CRDT updates.
+          Create your account once, verify your email once, and use your
+          password for future sign ins. Your identity protects room membership.
         </p>
         {unavailable ? (
           <p className="inline-error">
@@ -213,11 +257,11 @@ function AuthScreen({ unavailable = false }: { unavailable?: boolean }) {
           </p>
         ) : sentEmail ? (
           <div className="email-wait" aria-live="polite">
-            <Badge>Link sent</Badge>
-            <h2>Check your inbox</h2>
+            <Badge>One time setup</Badge>
+            <h2>Check your inbox once</h2>
             <p>
-              We sent a secure sign in link to <b>{sentEmail}</b>. This page
-              will wait for five minutes while you open it.
+              We sent a secure setup link to <b>{sentEmail}</b>. After you use
+              it, sign in with your password instead of requesting a new link.
             </p>
             <div
               className="countdown"
@@ -240,36 +284,117 @@ function AuthScreen({ unavailable = false }: { unavailable?: boolean }) {
             </Button>
           </div>
         ) : (
-          <form onSubmit={signIn}>
-            <Label htmlFor="email">Email address</Label>
-            <Input
-              id="email"
-              type="email"
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-              placeholder="you@example.com"
-              required
-            />
-            <Button
-              className="full"
-              type="submit"
-              disabled={busy || !email.includes("@")}
+          <>
+            <div
+              className="auth-mode-toggle"
+              role="tablist"
+              aria-label="Account action"
             >
-              {busy ? "Sending sign in link" : "Send sign in link"}
-            </Button>
-            {status && (
-              <p
-                className={
-                  status.includes("Check") ? "inline-note" : "inline-error"
-                }
+              <button
+                type="button"
+                className={mode === "sign-in" ? "active" : ""}
+                onClick={() => {
+                  setMode("sign-in");
+                  setStatus("");
+                }}
               >
-                {status}
-              </p>
+                Sign in
+              </button>
+              <button
+                type="button"
+                className={mode === "sign-up" ? "active" : ""}
+                onClick={() => {
+                  setMode("sign-up");
+                  setStatus("");
+                }}
+              >
+                Create account
+              </button>
+            </div>
+            <form onSubmit={submitAuth}>
+              <Label htmlFor="email">Email address</Label>
+              <Input
+                id="email"
+                type="email"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                placeholder="you@example.com"
+                required
+              />
+              <Label htmlFor="password">Password</Label>
+              <Input
+                id="password"
+                type="password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                placeholder="At least 8 characters"
+                minLength={8}
+                required
+              />
+              {mode === "sign-up" && (
+                <>
+                  <Label htmlFor="password-confirmation">
+                    Confirm password
+                  </Label>
+                  <Input
+                    id="password-confirmation"
+                    type="password"
+                    value={passwordConfirmation}
+                    onChange={(event) =>
+                      setPasswordConfirmation(event.target.value)
+                    }
+                    placeholder="Repeat your password"
+                    minLength={8}
+                    required
+                  />
+                </>
+              )}
+              <Button
+                className="full"
+                type="submit"
+                disabled={busy || !email.includes("@") || password.length < 8}
+              >
+                {busy
+                  ? "Working"
+                  : mode === "sign-in"
+                    ? "Sign in"
+                    : "Create account"}
+              </Button>
+              {status && (
+                <p
+                  className={
+                    status.includes("Check") ? "inline-note" : "inline-error"
+                  }
+                >
+                  {status}
+                </p>
+              )}
+            </form>
+            {mode === "sign-in" && (
+              <div className="auth-secondary-actions">
+                <Button
+                  variant="ghost"
+                  type="button"
+                  onClick={resetPassword}
+                  disabled={busy}
+                >
+                  Forgot password?
+                </Button>
+                <Button
+                  variant="ghost"
+                  type="button"
+                  onClick={sendLegacyLink}
+                  disabled={busy || !email.includes("@")}
+                >
+                  Use one time setup link
+                </Button>
+              </div>
             )}
-          </form>
+          </>
         )}
         <p className="auth-footnote">
-          No password to store here. Supabase Auth handles the email link.
+          Your session stays cached in this browser. Email verification is only
+          required when creating an account or resetting a password.
         </p>
       </Card>
     </main>

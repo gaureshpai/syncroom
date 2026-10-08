@@ -890,6 +890,36 @@ time {
   line-height: 1.5;
   text-align: center;
 }
+.auth-mode-toggle {
+  display: flex;
+  gap: 18px;
+  border-bottom: 1px solid var(--border);
+  margin: 24px 0 4px;
+}
+.auth-mode-toggle button {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  padding: 10px 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.auth-mode-toggle button.active {
+  border-bottom-color: var(--primary);
+  color: var(--primary);
+}
+.auth-secondary-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+}
+.auth-secondary-actions .ui-button {
+  min-height: 32px;
+  padding: 6px 4px;
+  font-size: 11px;
+}
 .email-wait {
   text-align: center;
   padding: 8px 0 4px;
