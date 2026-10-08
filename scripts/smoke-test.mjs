@@ -79,7 +79,8 @@ const checks = [
   [
     "password auth",
     page.includes("signInWithPassword") &&
-      page.includes("Create account") &&
+      page.includes("signUp") &&
+      page.includes("toLowerCase().includes") &&
       /Email verification is only\s+required/.test(page),
   ],
   [

@@ -167,10 +167,8 @@ function LoadingScreen({ label }: { label: string }) {
 
 function AuthScreen({ unavailable = false }: { unavailable?: boolean }) {
   const supabase = getSupabaseBrowserClient();
-  const [mode, setMode] = useState<"sign-in" | "sign-up">("sign-in");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [passwordConfirmation, setPasswordConfirmation] = useState("");
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [sentEmail, setSentEmail] = useState("");
@@ -185,46 +183,37 @@ function AuthScreen({ unavailable = false }: { unavailable?: boolean }) {
   async function submitAuth(event: React.FormEvent) {
     event.preventDefault();
     if (!supabase || !email.includes("@") || password.length < 8) return;
-    if (mode === "sign-up" && password !== passwordConfirmation) {
-      setStatus("Passwords do not match.");
-      return;
-    }
     setBusy(true);
     setStatus("");
-    const result =
-      mode === "sign-in"
-        ? await supabase.auth.signInWithPassword({
-            email: email.trim(),
-            password,
-          })
-        : await supabase.auth.signUp({
-            email: email.trim(),
-            password,
-            options: { emailRedirectTo: authRedirectUrl },
-          });
-    setBusy(false);
-    if (result.error) setStatus(result.error.message);
-    else if (mode === "sign-up" && !result.data.session) {
-      setSentEmail(email.trim());
-      setSecondsLeft(300);
-    } else {
-      setStatus("Signed in.");
-    }
-  }
-  async function sendLegacyLink() {
-    if (!supabase || !email.includes("@")) return;
-    setBusy(true);
-    const { error } = await supabase.auth.signInWithOtp({
+    const result = await supabase.auth.signInWithPassword({
       email: email.trim(),
-      options: { emailRedirectTo: authRedirectUrl },
+      password,
     });
     setBusy(false);
-    if (error) setStatus(error.message);
-    else {
-      setSentEmail(email.trim());
-      setSecondsLeft(300);
-      setStatus("");
+    if (!result.error) {
+      setStatus("Signed in.");
+      return;
     }
+
+    if (
+      result.error.message.toLowerCase().includes("invalid login credentials")
+    ) {
+      setBusy(true);
+      const created = await supabase.auth.signUp({
+        email: email.trim(),
+        password,
+        options: { emailRedirectTo: authRedirectUrl },
+      });
+      setBusy(false);
+      const isNewUser = (created.data.user?.identities?.length ?? 0) > 0;
+      if (!created.error && isNewUser && !created.data.session) {
+        setSentEmail(email.trim());
+        setSecondsLeft(300);
+        return;
+      }
+    }
+
+    setStatus(result.error.message);
   }
   async function resetPassword() {
     if (!supabase || !email.includes("@")) {
@@ -285,32 +274,6 @@ function AuthScreen({ unavailable = false }: { unavailable?: boolean }) {
           </div>
         ) : (
           <>
-            <div
-              className="auth-mode-toggle"
-              role="tablist"
-              aria-label="Account action"
-            >
-              <button
-                type="button"
-                className={mode === "sign-in" ? "active" : ""}
-                onClick={() => {
-                  setMode("sign-in");
-                  setStatus("");
-                }}
-              >
-                Sign in
-              </button>
-              <button
-                type="button"
-                className={mode === "sign-up" ? "active" : ""}
-                onClick={() => {
-                  setMode("sign-up");
-                  setStatus("");
-                }}
-              >
-                Create account
-              </button>
-            </div>
             <form onSubmit={submitAuth}>
               <Label htmlFor="email">Email address</Label>
               <Input
@@ -331,34 +294,12 @@ function AuthScreen({ unavailable = false }: { unavailable?: boolean }) {
                 minLength={8}
                 required
               />
-              {mode === "sign-up" && (
-                <>
-                  <Label htmlFor="password-confirmation">
-                    Confirm password
-                  </Label>
-                  <Input
-                    id="password-confirmation"
-                    type="password"
-                    value={passwordConfirmation}
-                    onChange={(event) =>
-                      setPasswordConfirmation(event.target.value)
-                    }
-                    placeholder="Repeat your password"
-                    minLength={8}
-                    required
-                  />
-                </>
-              )}
               <Button
                 className="full"
                 type="submit"
                 disabled={busy || !email.includes("@") || password.length < 8}
               >
-                {busy
-                  ? "Working"
-                  : mode === "sign-in"
-                    ? "Sign in"
-                    : "Create account"}
+                {busy ? "Working" : "Sign in"}
               </Button>
               {status && (
                 <p
@@ -370,26 +311,16 @@ function AuthScreen({ unavailable = false }: { unavailable?: boolean }) {
                 </p>
               )}
             </form>
-            {mode === "sign-in" && (
-              <div className="auth-secondary-actions">
-                <Button
-                  variant="ghost"
-                  type="button"
-                  onClick={resetPassword}
-                  disabled={busy}
-                >
-                  Forgot password?
-                </Button>
-                <Button
-                  variant="ghost"
-                  type="button"
-                  onClick={sendLegacyLink}
-                  disabled={busy || !email.includes("@")}
-                >
-                  Use one time setup link
-                </Button>
-              </div>
-            )}
+            <div className="auth-secondary-actions">
+              <Button
+                variant="ghost"
+                type="button"
+                onClick={resetPassword}
+                disabled={busy}
+              >
+                Forgot password?
+              </Button>
+            </div>
           </>
         )}
         <p className="auth-footnote">
