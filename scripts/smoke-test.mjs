@@ -13,6 +13,10 @@ const yjsRoom = await readFile(
   new URL("../lib/yjs-room.ts", import.meta.url),
   "utf8",
 );
+const supabaseClient = await readFile(
+  new URL("../lib/supabase.ts", import.meta.url),
+  "utf8",
+);
 const yjsGuide = await readFile(
   new URL("../YJS_SETUP.md", import.meta.url),
   "utf8",
@@ -63,9 +67,14 @@ const checks = [
   ],
   [
     "Supabase seam",
-    (
-      await readFile(new URL("../lib/supabase.ts", import.meta.url), "utf8")
-    ).includes("createBrowserClient"),
+    supabaseClient.includes("createBrowserClient") &&
+      supabaseClient.includes('storageKey: "syncroom-auth"'),
+  ],
+  [
+    "persistent auth callback",
+    supabaseClient.includes("persistSession: true") &&
+      page.includes("exchangeCodeForSession") &&
+      page.includes("getSession()"),
   ],
   [
     "Yjs CRDT room",

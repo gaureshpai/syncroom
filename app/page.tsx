@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { User } from "@supabase/supabase-js";
+import type { AuthChangeEvent, Session, User } from "@supabase/supabase-js";
 import { getSupabaseBrowserClient } from "../lib/supabase";
 import {
   connectToRoom,
@@ -68,15 +68,40 @@ export default function Home() {
       setAuthLoading(false);
       return;
     }
-    supabase.auth.getSession().then(({ data }) => {
-      setUser(data.session?.user ?? null);
-      setAuthLoading(false);
+    let cancelled = false;
+    (async () => {
+      const params = new URLSearchParams(window.location.search);
+      const code = params.get("code");
+      if (code) {
+        await supabase.auth.exchangeCodeForSession(code);
+        params.delete("code");
+        window.history.replaceState(
+          {},
+          "",
+          `${window.location.pathname}${params.toString() ? `?${params}` : ""}`,
+        );
+      }
+      const { data } = await supabase.auth.getSession();
+      if (!cancelled) {
+        setUser(data.session?.user ?? null);
+        setAuthLoading(false);
+      }
+    })().catch(() => {
+      if (!cancelled) setAuthLoading(false);
     });
-    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUser(session?.user ?? null);
-      if (!session) setRoom(null);
-    });
-    return () => data.subscription.unsubscribe();
+    const { data } = supabase.auth.onAuthStateChange(
+      (_event: AuthChangeEvent, session: Session | null) => {
+        setUser(session?.user ?? null);
+        if (!session) {
+          setRoom(null);
+          setAccessPassword("");
+        }
+      },
+    );
+    return () => {
+      cancelled = true;
+      data.subscription.unsubscribe();
+    };
   }, [supabase]);
   useEffect(() => {
     if (!supabase || !user || typeof window === "undefined") return;
