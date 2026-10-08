@@ -14,7 +14,7 @@ export function connectToRoom(
   initialValue: string,
   onText: (value: string) => void,
   onStatus: (
-    status: "connecting" | "connected" | "synced" | "disconnected",
+    status: "connecting" | "connected" | "synced" | "disconnected" | "error",
   ) => void,
 ): RoomConnection {
   const supabase = getSupabaseBrowserClient();
@@ -27,8 +27,10 @@ export function connectToRoom(
     persistence: { table: "yjs_documents", storeTimeout: 1000 },
   });
   let hydrated = false;
+  let persistenceFailed = false;
 
   const hydrate = () => {
+    if (persistenceFailed) return;
     if (text.length === 0 && initialValue)
       doc.transact(() => text.insert(0, initialValue), "hydrate");
     hydrated = true;
@@ -43,9 +45,16 @@ export function connectToRoom(
   const onProviderStatus = (
     status: "connecting" | "connected" | "disconnected",
   ) => onStatus(status);
+  const onProviderError = () => onStatus("error");
+  const onPersistenceError = () => {
+    persistenceFailed = true;
+    onStatus("error");
+  };
   const persistence = provider.getPersistence();
   doc.on("update", onUpdate);
   provider.on("status", onProviderStatus);
+  provider.on("error", onProviderError);
+  persistence?.on("error", onPersistenceError);
   persistence?.on("synced", hydrate);
   onStatus("connecting");
   onText(initialValue);
@@ -57,6 +66,8 @@ export function connectToRoom(
     disconnect: () => {
       doc.off("update", onUpdate);
       provider.off("status", onProviderStatus);
+      provider.off("error", onProviderError);
+      persistence?.off("error", onPersistenceError);
       provider.destroy();
       doc.destroy();
     },

@@ -260,7 +260,7 @@ export default function Home() {
               {roomStatus === "synced"
                 ? "Synced to Supabase Realtime"
                 : roomStatus === "error"
-                  ? "Supabase setup required"
+                  ? "Supabase persistence unavailable"
                   : "Connecting"}
             </span>
           </div>
