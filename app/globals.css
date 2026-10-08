@@ -1,13 +1,24 @@
 @import url("https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&display=swap");
 :root {
-  --ink: #17191c;
-  --muted: #747b83;
-  --line: #e7e8e9;
-  --surface: #fff;
-  --wash: #f7f8f8;
-  --blue: #3563e9;
-  --blue-dark: #254bc3;
-  --green: #44a975;
+  --background: #f6f8f7;
+  --foreground: #17211c;
+  --card: #ffffff;
+  --card-foreground: #17211c;
+  --primary: #128c55;
+  --primary-hover: #087443;
+  --primary-foreground: #ffffff;
+  --secondary: #e8f5ee;
+  --muted: #6d7b73;
+  --muted-foreground: #7b8a81;
+  --border: #dce7e0;
+  --ring: #76c69b;
+  --ink: var(--foreground);
+  --line: var(--border);
+  --surface: var(--card);
+  --wash: var(--background);
+  --blue: var(--primary);
+  --blue-dark: var(--primary-hover);
+  --green: #25d366;
   --coral: #e78679;
   --mint: #61b897;
 }
@@ -23,6 +34,75 @@ body {
   background: var(--wash);
   font-family: Geist, system-ui, sans-serif;
   font-size: 14px;
+}
+.ui-button {
+  border: 0;
+  border-radius: 8px;
+  min-height: 40px;
+  padding: 8px 14px;
+  font-size: 14px;
+  font-weight: 600;
+  transition: all 0.7s cubic-bezier(0.32, 0.72, 0, 1);
+}
+.ui-button-default {
+  color: var(--primary-foreground);
+  background: var(--primary);
+  box-shadow: 0 3px 7px #128c5526;
+}
+.ui-button-default:hover {
+  background: var(--primary-hover);
+  transform: translateY(-1px);
+}
+.ui-button-secondary {
+  color: var(--primary);
+  background: var(--secondary);
+}
+.ui-button-ghost {
+  color: var(--muted);
+  background: transparent;
+}
+.ui-button-ghost:hover {
+  color: var(--foreground);
+  background: var(--secondary);
+}
+.ui-button:active {
+  transform: scale(0.98);
+}
+.ui-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.ui-input {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 10px 12px;
+  color: var(--foreground);
+  background: var(--card);
+}
+.ui-label {
+  display: block;
+  color: var(--foreground);
+  font-size: 12px;
+  font-weight: 600;
+  margin: 16px 0 8px;
+}
+.ui-card {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: 0 12px 36px #183a2710;
+}
+.ui-badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 4px 8px;
+  color: var(--primary);
+  background: var(--secondary);
+  font-size: 11px;
+  font-weight: 700;
 }
 button,
 input,
@@ -809,6 +889,26 @@ time {
   font-size: 11px;
   line-height: 1.5;
   text-align: center;
+}
+.email-wait {
+  text-align: center;
+  padding: 8px 0 4px;
+}
+.email-wait h2 {
+  margin: 18px 0 8px;
+  font-size: 20px;
+}
+.email-wait p {
+  color: var(--muted);
+  line-height: 1.6;
+}
+.countdown {
+  color: var(--primary);
+  font-family: monospace;
+  font-size: 48px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  margin: 24px 0 8px;
 }
 .inline-error {
   color: #b84f48;

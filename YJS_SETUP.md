@@ -14,6 +14,7 @@ Yjs updates and stores the full Yjs document state in Supabase Postgres.
 
 ```env
 NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
+NEXT_PUBLIC_SITE_URL=https://your-deployment.vercel.app
 NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=your-publishable-key
 ```
 

@@ -31,6 +31,17 @@ create table if not exists public.room_changelog (
   created_at timestamptz not null default now()
 );
 
+create table if not exists public.room_invites (
+  id uuid primary key default gen_random_uuid(),
+  room_id text not null references public.rooms(id) on delete cascade,
+  email text not null,
+  token_hash text not null unique,
+  invited_by uuid not null references auth.users(id) on delete cascade,
+  expires_at timestamptz not null default (now() + interval '24 hours'),
+  accepted_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
 create index if not exists room_changelog_room_created_idx
   on public.room_changelog (room_id, created_at desc);
 
@@ -38,13 +49,14 @@ alter table public.rooms enable row level security;
 alter table public.room_members enable row level security;
 alter table public.yjs_documents enable row level security;
 alter table public.room_changelog enable row level security;
+alter table public.room_invites enable row level security;
 
 create or replace function public.is_room_member(p_room_id text)
 returns boolean
 language sql
 stable
 security definer
-set search_path = public, auth
+set search_path = public, auth, extensions
 as $$
   select exists (
     select 1
@@ -93,6 +105,13 @@ create policy "members can read room changelog"
   to authenticated
   using (public.is_room_member(room_id));
 
+drop policy if exists "members can read their invites" on public.room_invites;
+create policy "members can read their invites"
+  on public.room_invites for select
+  to authenticated
+  using (public.is_room_member(room_id));
+
+drop function if exists public.create_room(text, text, text);
 create or replace function public.create_room(
   p_room_id text,
   p_title text,
@@ -101,7 +120,7 @@ create or replace function public.create_room(
 returns jsonb
 language plpgsql
 security definer
-set search_path = public, auth
+set search_path = public, auth, extensions
 as $$
 declare
   current_user_id uuid := auth.uid();
@@ -140,7 +159,7 @@ create or replace function public.join_room(
 returns jsonb
 language plpgsql
 security definer
-set search_path = public, auth
+set search_path = public, auth, extensions
 as $$
 declare
   current_user_id uuid := auth.uid();
@@ -170,7 +189,7 @@ create or replace function public.get_room_snapshot(p_room_id text)
 returns jsonb
 language plpgsql
 security definer
-set search_path = public, auth
+set search_path = public, auth, extensions
 as $$
 declare
   room_record public.rooms%rowtype;
@@ -207,7 +226,7 @@ create or replace function public.record_room_event(
 returns void
 language plpgsql
 security definer
-set search_path = public, auth
+set search_path = public, auth, extensions
 as $$
 begin
   if not public.is_room_member(p_room_id) then
@@ -227,3 +246,67 @@ grant execute on function public.join_room(text, text) to authenticated;
 grant execute on function public.get_room_snapshot(text) to authenticated;
 grant execute on function public.record_room_event(text, text, jsonb) to authenticated;
 
+create or replace function public.create_room_invite(
+  p_room_id text,
+  p_email text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, auth, extensions
+as $$
+declare
+  raw_token text := encode(gen_random_bytes(24), 'hex');
+  invite_email text := lower(trim(p_email));
+begin
+  if not public.is_room_member(p_room_id) then
+    raise exception 'You are not a member of this room';
+  end if;
+  if invite_email !~ '^[^@[:space:]]+@[^@[:space:]]+[.][^@[:space:]]+$' then
+    raise exception 'Enter a valid email address';
+  end if;
+  insert into public.room_invites (room_id, email, token_hash, invited_by)
+  values (p_room_id, invite_email, encode(digest(raw_token, 'sha256'), 'hex'), auth.uid());
+  insert into public.room_changelog (room_id, user_id, action, details)
+  values (p_room_id, auth.uid(), 'invite_sent', jsonb_build_object('email', invite_email));
+  return jsonb_build_object('room_id', p_room_id, 'email', invite_email, 'token', raw_token);
+end;
+$$;
+
+create or replace function public.accept_room_invite(p_token text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, auth, extensions
+as $$
+declare
+  current_user_id uuid := auth.uid();
+  current_email text;
+  invite_record public.room_invites%rowtype;
+  room_record public.rooms%rowtype;
+begin
+  if current_user_id is null then raise exception 'You must be signed in'; end if;
+  select email into current_email from auth.users where id = current_user_id;
+  select * into invite_record from public.room_invites
+    where token_hash = encode(digest(p_token, 'sha256'), 'hex')
+      and accepted_at is null and expires_at > now();
+  if invite_record.id is null or lower(current_email) <> invite_record.email then
+    raise exception 'This invite is invalid, expired, or belongs to another email';
+  end if;
+  insert into public.room_members (room_id, user_id, role)
+  values (invite_record.room_id, current_user_id, 'member')
+  on conflict (room_id, user_id) do nothing;
+  update public.room_invites set accepted_at = now() where id = invite_record.id;
+  insert into public.room_changelog (room_id, user_id, action)
+  values (invite_record.room_id, current_user_id, 'member_joined');
+  select * into room_record from public.rooms where id = invite_record.room_id;
+  return jsonb_build_object('id', room_record.id, 'title', room_record.title, 'role', 'member');
+end;
+$$;
+
+revoke all on function public.create_room_invite(text, text) from public;
+revoke all on function public.accept_room_invite(text) from public;
+grant execute on function public.create_room_invite(text, text) to authenticated;
+grant execute on function public.accept_room_invite(text) to authenticated;
+
+notify pgrst, 'reload schema';

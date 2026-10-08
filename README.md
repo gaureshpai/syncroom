@@ -23,6 +23,7 @@ Copy `.env.example` to `.env.local` and set:
 
 ```env
 NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
+NEXT_PUBLIC_SITE_URL=https://your-deployment.vercel.app
 NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=your-publishable-key
 ```
 
@@ -62,6 +63,9 @@ The Vercel UI is intentionally not editable until Supabase Realtime and persiste
 4. Redeploy the project.
 
 `SUPABASE_SERVICE_ROLE_KEY` is read only by the optional server route and must never be prefixed with `NEXT_PUBLIC_` or committed. The browser uses the public URL and publishable key for Auth, room RPCs, Realtime, and Yjs persistence.
+
+Set Supabase Auth's site URL and redirect allow list to `NEXT_PUBLIC_SITE_URL`.
+The branded magic link template is in [`supabase/email-template.html`](supabase/email-template.html); paste it into Supabase Dashboard → Authentication → Email Templates → Magic Link.
 
 The Vercel API is intentionally separate from realtime transport. Vercel serves the UI and health check; Supabase Realtime owns WebSocket updates and Supabase Postgres owns durable Yjs state. See [YJS_SETUP.md](YJS_SETUP.md).
 

@@ -8,6 +8,7 @@ import {
   replaceRoomText,
   type RoomConnection,
 } from "../lib/yjs-room";
+import { Badge, Button, Card, Input, Label } from "../components/ui";
 
 type Room = { id: string; title: string; role: "owner" | "member" };
 type Member = { id: string; email: string; role: string; joined_at: string };
@@ -52,6 +53,8 @@ function Icon({ children }: { children: React.ReactNode }) {
     </span>
   );
 }
+const siteUrl =
+  process.env.NEXT_PUBLIC_SITE_URL ?? "https://syncroom-omega.vercel.app";
 
 export default function Home() {
   const supabase = getSupabaseBrowserClient();
@@ -75,6 +78,30 @@ export default function Home() {
     });
     return () => data.subscription.unsubscribe();
   }, [supabase]);
+  useEffect(() => {
+    if (!supabase || !user || typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const token = params.get("inviteToken");
+    if (!token) return;
+    let cancelled = false;
+    (async () => {
+      const { data: accepted, error } = await supabase.rpc(
+        "accept_room_invite",
+        { p_token: token },
+      );
+      if (cancelled || error || !accepted) return;
+      const { data: snapshot } = await supabase.rpc("get_room_snapshot", {
+        p_room_id: (accepted as Room).id,
+      });
+      if (!cancelled && snapshot) {
+        setRoom(snapshot as Snapshot);
+        window.history.replaceState({}, "", "/");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [supabase, user]);
 
   if (authLoading) return <LoadingScreen label="Checking your sign in" />;
   if (!supabase) return <AuthScreen unavailable />;
@@ -119,20 +146,34 @@ function AuthScreen({ unavailable = false }: { unavailable?: boolean }) {
   const [email, setEmail] = useState("");
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
+  const [sentEmail, setSentEmail] = useState("");
+  const [secondsLeft, setSecondsLeft] = useState(300);
+  useEffect(() => {
+    if (!sentEmail) return;
+    const timer = window.setInterval(() => {
+      setSecondsLeft((current) => Math.max(0, current - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [sentEmail]);
   async function signIn(event: React.FormEvent) {
     event.preventDefault();
     if (!supabase || !email.includes("@")) return;
     setBusy(true);
     const { error } = await supabase.auth.signInWithOtp({
       email: email.trim(),
-      options: { emailRedirectTo: window.location.origin },
+      options: { emailRedirectTo: siteUrl },
     });
     setBusy(false);
-    setStatus(error ? error.message : "Check your inbox for the sign in link.");
+    if (error) setStatus(error.message);
+    else {
+      setSentEmail(email.trim());
+      setSecondsLeft(300);
+      setStatus("");
+    }
   }
   return (
     <main className="auth-screen">
-      <div className="auth-card">
+      <Card className="auth-card">
         <span className="brand-mark">◒</span>
         <span className="eyebrow">Private collaborative rooms</span>
         <h1>Sign in before you start a room.</h1>
@@ -146,12 +187,37 @@ function AuthScreen({ unavailable = false }: { unavailable?: boolean }) {
             Supabase is not configured for this deployment. Add the public URL
             and publishable key before signing in.
           </p>
+        ) : sentEmail ? (
+          <div className="email-wait" aria-live="polite">
+            <Badge>Link sent</Badge>
+            <h2>Check your inbox</h2>
+            <p>
+              We sent a secure sign in link to <b>{sentEmail}</b>. This page
+              will wait for five minutes while you open it.
+            </p>
+            <div
+              className="countdown"
+              role="timer"
+              aria-label={`${secondsLeft} seconds remaining`}
+            >
+              {String(Math.floor(secondsLeft / 60)).padStart(2, "0")}:
+              {String(secondsLeft % 60).padStart(2, "0")}
+            </div>
+            <p className="inline-note">
+              The link opens Syncroom at {siteUrl.replace("https://", "")}.
+            </p>
+            <Button
+              variant="ghost"
+              type="button"
+              onClick={() => setSentEmail("")}
+            >
+              Use a different email
+            </Button>
+          </div>
         ) : (
           <form onSubmit={signIn}>
-            <label className="field-label" htmlFor="email">
-              Email address
-            </label>
-            <input
+            <Label htmlFor="email">Email address</Label>
+            <Input
               id="email"
               type="email"
               value={email}
@@ -159,13 +225,13 @@ function AuthScreen({ unavailable = false }: { unavailable?: boolean }) {
               placeholder="you@example.com"
               required
             />
-            <button
-              className="primary-button full"
+            <Button
+              className="full"
               type="submit"
               disabled={busy || !email.includes("@")}
             >
               {busy ? "Sending sign in link" : "Send sign in link"}
-            </button>
+            </Button>
             {status && (
               <p
                 className={
@@ -180,7 +246,7 @@ function AuthScreen({ unavailable = false }: { unavailable?: boolean }) {
         <p className="auth-footnote">
           No password to store here. Supabase Auth handles the email link.
         </p>
-      </div>
+      </Card>
     </main>
   );
 }
@@ -289,10 +355,8 @@ function RoomLobby({
                 We generate a room code and a password. Save both before sharing
                 them.
               </p>
-              <label className="field-label" htmlFor="room-title">
-                Room name
-              </label>
-              <input
+              <Label htmlFor="room-title">Room name</Label>
+              <Input
                 id="room-title"
                 value={title}
                 onChange={(event) => setTitle(event.target.value)}
@@ -301,13 +365,9 @@ function RoomLobby({
                 maxLength={80}
                 required
               />
-              <button
-                className="primary-button full"
-                type="submit"
-                disabled={busy}
-              >
+              <Button className="full" type="submit" disabled={busy}>
                 {busy ? "Creating room" : "Create private room"}
-              </button>
+              </Button>
             </form>
           ) : (
             <form onSubmit={joinRoom}>
@@ -316,10 +376,8 @@ function RoomLobby({
                 Use the eight character room code and password shared by the
                 room owner.
               </p>
-              <label className="field-label" htmlFor="room-code">
-                Room code
-              </label>
-              <input
+              <Label htmlFor="room-code">Room code</Label>
+              <Input
                 id="room-code"
                 value={roomCode}
                 onChange={(event) =>
@@ -330,10 +388,8 @@ function RoomLobby({
                 maxLength={8}
                 required
               />
-              <label className="field-label" htmlFor="room-password">
-                Room password
-              </label>
-              <input
+              <Label htmlFor="room-password">Room password</Label>
+              <Input
                 id="room-password"
                 type="password"
                 value={password}
@@ -341,13 +397,9 @@ function RoomLobby({
                 placeholder="Room password"
                 required
               />
-              <button
-                className="primary-button full"
-                type="submit"
-                disabled={busy}
-              >
+              <Button className="full" type="submit" disabled={busy}>
                 {busy ? "Checking access" : "Join private room"}
-              </button>
+              </Button>
             </form>
           )}
           {error && <p className="inline-error">{error}</p>}
@@ -379,6 +431,9 @@ function Workspace({
   const [panel, setPanel] = useState<"changelog" | "members">("changelog");
   const [showLearn, setShowLearn] = useState(false);
   const [showShare, setShowShare] = useState(false);
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteStatus, setInviteStatus] = useState("");
+  const [inviteBusy, setInviteBusy] = useState(false);
   const roomRef = useRef<RoomConnection | null>(null);
   const editTimer = useRef<number | undefined>(undefined);
   const wordCount = useMemo(
@@ -432,6 +487,33 @@ function Workspace({
         ".",
     );
     setShowShare(true);
+  }
+  async function sendInvite(event: React.FormEvent) {
+    event.preventDefault();
+    if (!supabase || !inviteEmail.includes("@")) return;
+    setInviteBusy(true);
+    setInviteStatus("");
+    const { data, error } = await supabase.rpc("create_room_invite", {
+      p_room_id: room.id,
+      p_email: inviteEmail.trim(),
+    });
+    if (error || !data) {
+      setInviteStatus(error?.message ?? "Could not create the invite.");
+    } else {
+      const invite = data as { token: string; email: string };
+      const { error: emailError } = await supabase.auth.signInWithOtp({
+        email: invite.email,
+        options: { emailRedirectTo: `${siteUrl}/?inviteToken=${invite.token}` },
+      });
+      setInviteStatus(
+        emailError
+          ? emailError.message
+          : `Invite email sent to ${invite.email}.`,
+      );
+      if (!emailError) setInviteEmail("");
+      await refresh();
+    }
+    setInviteBusy(false);
   }
   async function signOut() {
     await supabase?.auth.signOut();
@@ -545,7 +627,7 @@ function Workspace({
                 role="toolbar"
                 aria-label="Document formatting"
               >
-                <span className="document-mode">Shared Y.Text</span>
+                <Badge>Shared Y.Text</Badge>
                 <span className="toolbar-divider" />
                 <button
                   title="Bold marker"
@@ -780,20 +862,47 @@ function Workspace({
             <span className="brand-mark large">↗</span>
             <h2 id="share-title">Share room access</h2>
             <p>
-              Send both values to a person you trust. They must sign in before
-              they can join.
+              Invite someone by email. They receive a Supabase sign in link and
+              join this room automatically after authentication.
             </p>
+            <form onSubmit={sendInvite}>
+              <Label htmlFor="invite-email">Invite by email</Label>
+              <Input
+                id="invite-email"
+                type="email"
+                value={inviteEmail}
+                onChange={(event) => setInviteEmail(event.target.value)}
+                placeholder="person@example.com"
+                required
+              />
+              <Button className="full" type="submit" disabled={inviteBusy}>
+                {inviteBusy ? "Sending invite" : "Send email invite"}
+              </Button>
+            </form>
+            {inviteStatus && (
+              <p
+                className={
+                  inviteStatus.includes("sent") ? "inline-note" : "inline-error"
+                }
+              >
+                {inviteStatus}
+              </p>
+            )}
             <div className="credential-row">
               <span>Room code</span>
               <code>{room.id}</code>
             </div>
-            <div className="credential-row">
-              <span>Password</span>
-              <code>{accessPassword}</code>
-            </div>
-            <button className="primary-button full" onClick={copyInvite}>
-              Copy room code and password
-            </button>
+            {accessPassword && (
+              <div className="credential-row">
+                <span>Room password</span>
+                <code>{accessPassword}</code>
+              </div>
+            )}
+            {accessPassword && (
+              <Button variant="secondary" className="full" onClick={copyInvite}>
+                Copy room code and password
+              </Button>
+            )}
           </div>
         </div>
       )}
