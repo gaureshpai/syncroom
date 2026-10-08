@@ -16,14 +16,14 @@ export const metadata: Metadata = {
     "WebSocket",
     "open source",
   ],
-  metadataBase: new URL("https://syncroom.vercel.app"),
+  metadataBase: new URL("https://syncroom-omega.vercel.app"),
   openGraph: {
     title: "Syncroom | Collaborative documents",
     description:
       "A free open source learning room for Yjs and CRDT collaboration.",
     siteName: "Syncroom",
     type: "website",
-    url: "https://syncroom.vercel.app",
+    url: "https://syncroom-omega.vercel.app",
   },
   twitter: {
     card: "summary",

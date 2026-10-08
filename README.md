@@ -4,6 +4,8 @@ Free open source collaborative document learning sandbox by [Gauresh Pai](https:
 
 Repository: [github.com/gaureshpai/syncroom](https://github.com/gaureshpai/syncroom)
 
+Live demo: [syncroom-omega.vercel.app](https://syncroom-omega.vercel.app)
+
 ## Stack
 
 Next.js, React, TypeScript, Yjs, CRDTs, Supabase Auth, Biome, and a self hosted Yjs WebSocket provider.
