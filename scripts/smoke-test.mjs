@@ -25,6 +25,14 @@ const roomRoute = await readFile(
   new URL("../app/api/rooms/[roomId]/route.ts", import.meta.url),
   "utf8",
 );
+const schema = await readFile(
+  new URL("../supabase/schema.sql", import.meta.url),
+  "utf8",
+);
+const emailTemplate = await readFile(
+  new URL("../supabase/email-template.html", import.meta.url),
+  "utf8",
+);
 const websocketServer = await readFile(
   new URL("../sync-server/server.mjs", import.meta.url),
   "utf8",
@@ -64,8 +72,26 @@ const checks = [
   [
     "Supabase environment",
     env.includes("NEXT_PUBLIC_SUPABASE_URL") &&
+      env.includes("NEXT_PUBLIC_SITE_URL") &&
       (env.includes("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY") ||
         env.includes("NEXT_PUBLIC_SUPABASE_ANON_KEY")),
+  ],
+  [
+    "room RPC schema",
+    schema.includes("create or replace function public.create_room") &&
+      schema.includes("create or replace function public.join_room") &&
+      schema.includes("notify pgrst, 'reload schema'"),
+  ],
+  [
+    "email invite flow",
+    page.includes("create_room_invite") &&
+      page.includes("accept_room_invite") &&
+      schema.includes("create or replace function public.accept_room_invite"),
+  ],
+  [
+    "branded email",
+    emailTemplate.includes("{{ .ConfirmationURL }}") &&
+      emailTemplate.includes("icon.svg"),
   ],
   [
     "Yjs guide",
