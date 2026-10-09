@@ -75,7 +75,7 @@ The Vercel API is intentionally separate from realtime transport. Vercel serves 
 pnpm check        # TypeScript
 pnpm lint         # Biome linter
 pnpm format:check # Biome formatter validation
-pnpm test         # Dependency free UI contract smoke test
+pnpm test         # Executable unit and PostgreSQL regression tests
 pnpm build        # Production build
 ```
 

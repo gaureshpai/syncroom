@@ -33,8 +33,7 @@
     "lint": "biome lint .",
     "format": "biome format --write .",
     "format:check": "biome format .",
-    "test": "node --import tsx --test tests/*.test.ts",
-    "test:smoke": "node scripts/smoke-test.mjs"
+    "test": "node --import tsx --test tests/*.test.ts"
   },
   "dependencies": {
     "@supabase-labs/y-supabase": "0.1.0",

@@ -1,0 +1,592 @@
+"use client";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { User } from "@supabase/supabase-js";
+import { getSupabaseBrowserClient } from "../../lib/supabase";
+import {
+  connectToRoom,
+  replaceRoomTitle,
+  replaceRoomText,
+  type RoomConnection,
+} from "../../lib/yjs-room";
+import { Badge, Button, Input, Label, Icon } from "../../components/ui";
+import type { Snapshot } from "../rooms/types";
+import { initials, displayName, formatTime } from "../rooms/presentation";
+
+export function Workspace({
+  user,
+  room,
+  accessPassword,
+  onRefresh,
+  onLeave,
+}: {
+  user: User;
+  room: Snapshot;
+  accessPassword: string;
+  onRefresh: (room: Snapshot) => void;
+  onLeave: () => void;
+}) {
+  const supabase = getSupabaseBrowserClient();
+  const [content, setContent] = useState("");
+  const [titleDraft, setTitleDraft] = useState(room.title);
+  const [roomStatus, setRoomStatus] = useState<
+    "connecting" | "connected" | "synced" | "disconnected" | "error"
+  >("connecting");
+  const [saved, setSaved] = useState(false);
+  const [panel, setPanel] = useState<"changelog" | "members">("changelog");
+  const [showLearn, setShowLearn] = useState(false);
+  const [showShare, setShowShare] = useState(false);
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteStatus, setInviteStatus] = useState("");
+  const [inviteBusy, setInviteBusy] = useState(false);
+  const roomRef = useRef<RoomConnection | null>(null);
+  const titleRef = useRef(room.title);
+  const editTimer = useRef<number | undefined>(undefined);
+  const wordCount = useMemo(
+    () => (content.trim() ? content.trim().split(/\s+/).length : 0),
+    [content],
+  );
+
+  useEffect(() => {
+    if (!supabase) return;
+    const connection = connectToRoom(
+      room.id,
+      "",
+      (nextContent) =>
+        setContent((currentContent) =>
+          currentContent === nextContent ? currentContent : nextContent,
+        ),
+      (status) => {
+        setRoomStatus(status);
+      },
+      room.title,
+      (nextTitle) => {
+        titleRef.current = nextTitle;
+        setTitleDraft(nextTitle);
+      },
+      setSaved,
+    );
+    roomRef.current = connection;
+    return () => {
+      if (editTimer.current) window.clearTimeout(editTimer.current);
+      connection.disconnect();
+      roomRef.current = null;
+    };
+  }, [room.id, supabase]);
+
+  useEffect(() => {
+    titleRef.current = room.title;
+    setTitleDraft(room.title);
+  }, [room.id]);
+
+  async function refresh() {
+    if (!supabase) return;
+    const { data, error } = await supabase.rpc("get_room_snapshot", {
+      p_room_id: room.id,
+    });
+    if (!error && data) onRefresh(data as Snapshot);
+  }
+  function recordEdit(nextContent: string) {
+    if (!supabase) return;
+    if (editTimer.current) window.clearTimeout(editTimer.current);
+    editTimer.current = window.setTimeout(async () => {
+      await supabase.rpc("record_room_event", {
+        p_room_id: room.id,
+        p_action: "document_edited",
+        p_details: {
+          words: String(
+            nextContent.trim() ? nextContent.trim().split(/\s+/).length : 0,
+          ),
+        },
+      });
+      await refresh();
+    }, 900);
+  }
+  function saveTitle() {
+    const nextTitle = titleDraft.trim();
+    if (!roomRef.current || roomStatus !== "synced") return;
+    if (nextTitle.length < 2 || nextTitle.length > 80) {
+      setTitleDraft(titleRef.current);
+      return;
+    }
+    if (nextTitle !== titleRef.current) {
+      titleRef.current = nextTitle;
+      replaceRoomTitle(roomRef.current, nextTitle);
+      void supabase?.rpc("record_room_event", {
+        p_room_id: room.id,
+        p_action: "room_renamed",
+        p_details: { title: nextTitle },
+      });
+    }
+  }
+  async function copyInvite() {
+    await navigator.clipboard?.writeText(
+      "Join my Syncroom room. Code: " +
+        room.id +
+        ". Password: " +
+        accessPassword +
+        ".",
+    );
+    setShowShare(true);
+  }
+  async function sendInvite(event: React.FormEvent) {
+    event.preventDefault();
+    const emails = Array.from(
+      new Set(
+        inviteEmail
+          .split(/[\s,;]+/)
+          .map((value) => value.trim().toLowerCase())
+          .filter((value) => value.includes("@")),
+      ),
+    );
+    if (!supabase || emails.length === 0) return;
+    setInviteBusy(true);
+    setInviteStatus("");
+    const { data: sessionData } = await supabase.auth.getSession();
+    let sent = 0;
+    const failed: string[] = [];
+    for (const email of emails) {
+      const response = await fetch("/api/invites/email", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${sessionData.session?.access_token ?? ""}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ roomId: room.id, email }),
+      });
+      const result = (await response.json()) as { error?: string };
+      if (response.ok) sent += 1;
+      else failed.push(`${email}: ${result.error ?? "could not send"}`);
+    }
+    setInviteStatus(
+      failed.length === 0
+        ? `${sent} invite${sent === 1 ? "" : "s"} sent.`
+        : `${sent} sent. ${failed.join("; ")}`,
+    );
+    if (failed.length === 0) setInviteEmail("");
+    await refresh();
+    setInviteBusy(false);
+  }
+  async function signOut() {
+    await supabase?.auth.signOut();
+    onLeave();
+  }
+  function formatSelection(marker: string) {
+    const textarea = document.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Document content"]',
+    );
+    if (!textarea || !roomRef.current || roomStatus !== "synced") return;
+    const start = textarea.selectionStart;
+    const end = textarea.selectionEnd;
+    const selected = content.slice(start, end) || "text";
+    const next =
+      content.slice(0, start) + marker + selected + marker + content.slice(end);
+    replaceRoomText(roomRef.current, next);
+    setContent(next);
+    recordEdit(next);
+  }
+
+  return (
+    <main className="app-shell">
+      <header className="topbar">
+        <a className="brand" href="/">
+          <span className="brand-mark">◒</span> syncroom
+        </a>
+        <div className="room-label">
+          <span className="live-dot" /> {titleDraft}{" "}
+          <span className="room-id">{room.id}</span>
+        </div>
+        <div className="top-actions">
+          <button className="ghost-button" onClick={() => setShowLearn(true)}>
+            <Icon>◈</Icon> Learn the stack
+          </button>
+          <button className="primary-button" onClick={copyInvite}>
+            <Icon>↗</Icon> Share room
+          </button>
+          <button
+            className="avatar avatar-you"
+            onClick={signOut}
+            aria-label="Sign out"
+          >
+            {initials(user.email ?? "you")}
+          </button>
+        </div>
+      </header>
+      <div className="workspace">
+        <aside className="sidebar" aria-label="Workspace navigation">
+          <div className="workspace-switcher">
+            <span className="workspace-icon">
+              {initials(user.email ?? "you")}
+            </span>
+            <span>
+              <b>{displayName(user.email ?? "Your room")}</b>
+              <small>
+                {room.role === "owner" ? "Room owner" : "Room member"}
+              </small>
+            </span>
+          </div>
+          <div className="sidebar-label">Room</div>
+          <nav>
+            <button
+              className="nav-item active"
+              onClick={() => setPanel("changelog")}
+            >
+              <Icon>▤</Icon> Changelog
+            </button>
+            <button className="nav-item" onClick={() => setPanel("members")}>
+              <Icon>⌁</Icon> Members{" "}
+              <span className="count">{room.members.length}</span>
+            </button>
+          </nav>
+          <div className="sidebar-label learn-label">Room transport</div>
+          <div className="concept-note">
+            <span className="concept-icon">⟁</span>
+            <div>
+              <b>Yjs CRDT room</b>
+              <p>
+                WebSocket updates merge through Yjs and persist to Supabase
+                Postgres.
+              </p>
+            </div>
+          </div>
+          <div className="sidebar-bottom">
+            <button className="nav-item" onClick={() => setShowLearn(true)}>
+              <Icon>?</Icon> How it works
+            </button>
+            <button className="nav-item" onClick={() => setShowShare(true)}>
+              <Icon>↗</Icon> Room access
+            </button>
+          </div>
+        </aside>
+        <section className="content-area" id="editor">
+          <div className="breadcrumbs">
+            <span>Room</span>
+            <span>/</span>
+            <b>{room.title}</b>
+            <span className="save-state">
+              <span className={saved ? "save-dot" : "save-dot saving"} />{" "}
+              {roomStatus === "synced"
+                ? saved
+                  ? "Saved in Supabase"
+                  : "Sync ready"
+                : roomStatus === "error"
+                  ? "Persistence unavailable"
+                  : "Connecting"}
+            </span>
+          </div>
+          <div className="document-layout">
+            <article className="document-card">
+              <div
+                className="document-toolbar"
+                role="toolbar"
+                aria-label="Document formatting"
+              >
+                <Badge>Shared Y.Text</Badge>
+                <span className="toolbar-divider" />
+                <button
+                  title="Bold marker"
+                  onClick={() => formatSelection("**")}
+                >
+                  <b>B</b>
+                </button>
+                <button
+                  title="Italic marker"
+                  onClick={() => formatSelection("*")}
+                >
+                  <i>I</i>
+                </button>
+                <button
+                  title="Underline marker"
+                  onClick={() => formatSelection("__")}
+                >
+                  <u>U</u>
+                </button>
+                <span className="toolbar-spacer" />
+                <span className="zoom">CRDT room</span>
+              </div>
+              <div className="paper-wrap">
+                <div className="paper-meta">
+                  PRIVATE ROOM <span>•</span> YJS CRDT DOCUMENT
+                </div>
+                <input
+                  className="document-title"
+                  aria-label="Project name"
+                  value={titleDraft}
+                  maxLength={80}
+                  onChange={(event) => setTitleDraft(event.target.value)}
+                  onBlur={saveTitle}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      event.currentTarget.blur();
+                    }
+                  }}
+                />
+                <p className="editor-hint">
+                  {roomStatus === "synced"
+                    ? "Start typing. Other members will see Yjs updates in real time."
+                    : "The document unlocks after Supabase persistence is ready."}
+                </p>
+                <textarea
+                  aria-label="Document content"
+                  value={content}
+                  disabled={roomStatus !== "synced"}
+                  placeholder="Write the first line in this shared document."
+                  onChange={(event) => {
+                    setContent(event.target.value);
+                    setSaved(false);
+                    if (roomRef.current)
+                      replaceRoomText(roomRef.current, event.target.value);
+                    recordEdit(event.target.value);
+                  }}
+                  spellCheck
+                />
+              </div>
+              <div className="document-footer">
+                <span>{wordCount} words</span>
+                <span>
+                  Shared with {room.members.length} member
+                  {room.members.length === 1 ? "" : "s"}
+                </span>
+                <span className="footer-spacer" />
+                <span>
+                  {roomStatus === "synced" ? (
+                    <>
+                      <span className="green-check">✓</span> Yjs state persisted
+                    </>
+                  ) : (
+                    "Waiting for Supabase persistence"
+                  )}
+                </span>
+              </div>
+            </article>
+            <aside className="right-rail">
+              <div className="rail-header">
+                <div>
+                  <b>{panel === "changelog" ? "Changelog" : "Members"}</b>
+                  <small>
+                    {panel === "changelog"
+                      ? room.changelog.length +
+                        " recorded event" +
+                        (room.changelog.length === 1 ? "" : "s")
+                      : room.members.length +
+                        " authenticated member" +
+                        (room.members.length === 1 ? "" : "s")}
+                  </small>
+                </div>
+                <button
+                  className="close-rail"
+                  aria-label="Refresh room data"
+                  onClick={refresh}
+                >
+                  ↻
+                </button>
+              </div>
+              <div className="tabs">
+                <button
+                  className={panel === "changelog" ? "tab active" : "tab"}
+                  onClick={() => setPanel("changelog")}
+                >
+                  Changelog
+                </button>
+                <button
+                  className={panel === "members" ? "tab active" : "tab"}
+                  onClick={() => setPanel("members")}
+                >
+                  Members
+                </button>
+              </div>
+              {panel === "members" ? (
+                <div className="comments">
+                  {room.members.length === 0 ? (
+                    <p className="empty-state">No members yet.</p>
+                  ) : (
+                    room.members.map((member) => (
+                      <div className="presence" key={member.id}>
+                        <span className="avatar avatar-blue small">
+                          {initials(member.email)}
+                        </span>
+                        <span>
+                          <b>{displayName(member.email)}</b>
+                          <small>
+                            {member.role} · {formatTime(member.joined_at)}
+                          </small>
+                        </span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              ) : (
+                <div className="activity-list">
+                  {room.changelog.length === 0 ? (
+                    <p className="empty-state">No room activity yet.</p>
+                  ) : (
+                    room.changelog.map((entry) => (
+                      <p key={entry.id}>
+                        <b>{displayName(entry.email)}</b>{" "}
+                        {entry.action === "room_created"
+                          ? "created this room"
+                          : entry.action === "member_joined"
+                            ? "joined the room"
+                            : "edited the document"}
+                        <time>{formatTime(entry.created_at)}</time>
+                      </p>
+                    ))
+                  )}
+                </div>
+              )}
+            </aside>
+          </div>
+        </section>
+      </div>
+      <footer className="footer">
+        <span>Authenticated room · Yjs CRDT · Supabase Realtime</span>
+        <button className="footer-link" onClick={signOut}>
+          Sign out
+        </button>
+      </footer>
+      {showLearn && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="learn-title"
+        >
+          <div className="learn-modal">
+            <button
+              className="modal-close"
+              onClick={() => setShowLearn(false)}
+              aria-label="Close"
+            >
+              ×
+            </button>
+            <span className="eyebrow">Live architecture</span>
+            <h2 id="learn-title">What happens when you type</h2>
+            <p className="learn-intro">
+              This room is not a mock document. The textarea writes to a shared
+              Y.Text, Yjs encodes a CRDT update, Supabase Realtime carries it
+              over a WebSocket, and Supabase Postgres stores the latest state.
+            </p>
+            <div className="map-grid">
+              <div className="map-card">
+                <span className="map-number">01</span>
+                <b>Authenticated room</b>
+                <p>
+                  Supabase Auth identifies each member. The room password is
+                  checked inside a database function and its hash is never
+                  returned.
+                </p>
+              </div>
+              <div className="map-card">
+                <span className="map-number">02</span>
+                <b>Yjs document</b>
+                <p>
+                  Each browser owns a Y.Doc and shared Y.Text. Local edits
+                  become binary updates with a client identity.
+                </p>
+              </div>
+              <div className="map-card">
+                <span className="map-number">03</span>
+                <b>CRDT transport</b>
+                <p>
+                  SupabaseProvider broadcasts updates over Realtime WebSockets.
+                  Concurrent edits merge without a central winner.
+                </p>
+              </div>
+              <div className="map-card">
+                <span className="map-number">04</span>
+                <b>Persistent state</b>
+                <p>
+                  SupabasePersistence upserts the encoded Yjs state into the
+                  room row. The editor stays locked if persistence fails.
+                </p>
+              </div>
+            </div>
+            <button
+              className="primary-button full"
+              onClick={() => setShowLearn(false)}
+            >
+              Back to document
+            </button>
+          </div>
+        </div>
+      )}
+      {showShare && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="share-title"
+        >
+          <div className="login-modal">
+            <button
+              className="modal-close"
+              onClick={() => setShowShare(false)}
+              aria-label="Close"
+            >
+              ×
+            </button>
+            <span className="brand-mark large">↗</span>
+            <h2 id="share-title">Share room access</h2>
+            <p>
+              Add as many people as you need. Separate email addresses with
+              commas, spaces, or new lines; each person receives a secure invite
+              and joins this room after authentication.
+            </p>
+            <form onSubmit={sendInvite}>
+              <Label htmlFor="invite-email">Add people</Label>
+              <Input
+                id="invite-email"
+                type="text"
+                value={inviteEmail}
+                onChange={(event) => setInviteEmail(event.target.value)}
+                placeholder="person@example.com, teammate@example.com"
+                required
+              />
+              <Button className="full" type="submit" disabled={inviteBusy}>
+                {inviteBusy ? "Sending invites" : "Send invites"}
+              </Button>
+            </form>
+            {inviteStatus && (
+              <p
+                className={
+                  inviteStatus.includes("sent") ? "inline-note" : "inline-error"
+                }
+              >
+                {inviteStatus}
+              </p>
+            )}
+            <div className="share-members">
+              <b>People with access</b>
+              {room.members.map((member) => (
+                <div className="presence" key={member.id}>
+                  <span className="avatar avatar-blue small">
+                    {initials(member.email)}
+                  </span>
+                  <span>
+                    <b>{displayName(member.email)}</b>
+                    <small>{member.role}</small>
+                  </span>
+                </div>
+              ))}
+            </div>
+            <div className="credential-row">
+              <span>Room code</span>
+              <code>{room.id}</code>
+            </div>
+            {accessPassword && (
+              <div className="credential-row">
+                <span>Room password</span>
+                <code>{accessPassword}</code>
+              </div>
+            )}
+            {accessPassword && (
+              <Button variant="secondary" className="full" onClick={copyInvite}>
+                Copy room code and password
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+    </main>
+  );
+}
