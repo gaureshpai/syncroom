@@ -64,7 +64,7 @@ test("wrong room password releases the form for a successful retry", async ({
   await page.getByLabel("Room code").fill("abcdefgh");
   await page.getByLabel("Room password").fill("wrong");
   await page.getByRole("button", { name: "Join private room" }).click();
-  await expect(page.getByRole("alert")).toContainText("incorrect");
+  await expect(page.locator("p[role=alert]")).toContainText("incorrect");
   await expect(
     page.getByRole("button", { name: "Join private room" }),
   ).toBeEnabled();
@@ -122,10 +122,48 @@ test("a successful rename clears the previous failed rename alert", async ({
   const title = page.getByLabel("Project name");
   await title.fill("First rename");
   await title.blur();
-  await expect(page.getByRole("alert")).toContainText(
+  await expect(page.locator("p[role=alert]")).toContainText(
     "Rename temporarily unavailable",
   );
   await title.fill("Second rename");
   await title.blur();
-  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.locator("p[role=alert]")).toHaveCount(0);
+});
+
+test("late older rename success cannot erase a newer rename failure", async ({
+  page,
+}) => {
+  const db = backend();
+  await db.attach(page);
+  await signIn(page);
+  await page.getByLabel("Room name").fill("Notes");
+  await page.getByRole("button", { name: "Create private room" }).click();
+  await expect(page.getByLabel("Document content")).toBeEnabled();
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  db.failures.delayRename = () => gate;
+  const title = page.getByLabel("Project name");
+  await title.fill("First rename");
+  await title.blur();
+  await expect.poll(() => db.failures.startedRenames).toBe(1);
+  db.failures.delayRename = undefined;
+  db.failures.renames = 1;
+  await title.fill("Second rename");
+  await title.blur();
+  const alert = page.locator("p[role=alert]");
+  await expect(alert).toContainText("Rename temporarily unavailable");
+  const olderResponse = page.waitForResponse(
+    (response) =>
+      response.url().includes("/rpc/record_room_event") &&
+      response.request().postDataJSON().p_details?.title === "First rename",
+  );
+  const refreshed = page.waitForResponse((response) =>
+    response.url().includes("/rpc/get_room_snapshot"),
+  );
+  release();
+  await olderResponse;
+  await refreshed;
+  await expect(alert).toContainText("Rename temporarily unavailable");
 });

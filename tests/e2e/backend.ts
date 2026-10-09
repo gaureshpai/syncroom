@@ -45,20 +45,36 @@ export function backend() {
     room: string;
     id: string;
   }[] = [];
-  const failures = { renames: 0 };
+  const failures: {
+    renames: number;
+    startedRenames: number;
+    delayRename?: () => Promise<void>;
+  } = { renames: 0, startedRenames: 0 };
   const sockets = new Map<WebSocketRoute, string>();
   async function attach(page: Page) {
     let user = identity();
     await page.route("http://127.0.0.1:54321/**", async (route) => {
       const request = route.request();
       const url = new URL(request.url());
+      const cors = {
+        "Access-Control-Allow-Origin": new URL(page.url()).origin,
+        "Access-Control-Allow-Methods":
+          "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+        "Access-Control-Allow-Headers":
+          request.headers()["access-control-request-headers"] ??
+          "apikey, authorization, content-type, x-client-info, x-supabase-api-version",
+        "Access-Control-Allow-Credentials": "true",
+        Vary: "Origin, Access-Control-Request-Headers",
+      };
+      if (request.method() === "OPTIONS")
+        return route.fulfill({ status: 204, headers: cors });
       const body = request.postDataJSON() ?? {};
       const reply = (data: unknown, status = 200) =>
         route.fulfill({
           status,
           contentType: "application/json",
           body: JSON.stringify(data),
-          headers: { "Access-Control-Allow-Origin": "*" },
+          headers: cors,
         });
       if (url.pathname === "/auth/v1/token") {
         user = identity(body.email ?? user.email);
@@ -128,6 +144,13 @@ export function backend() {
         return reply(null);
       }
       if (url.pathname.includes("/rpc/record_room_event")) {
+        if (body.p_action === "room_renamed") {
+          failures.startedRenames++;
+          if (failures.delayRename) {
+            await failures.delayRename();
+            return reply(null);
+          }
+        }
         if (body.p_action === "room_renamed" && failures.renames > 0) {
           failures.renames--;
           return reply({ message: "Rename temporarily unavailable" }, 400);
