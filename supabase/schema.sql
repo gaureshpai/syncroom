@@ -129,13 +129,13 @@ begin
   if current_user_id is null then
     raise exception 'You must be signed in';
   end if;
-  if p_room_id !~ '^[a-z0-9]{8}$' then
+  if p_room_id is null or p_room_id !~ '^[a-z0-9]{8}$' then
     raise exception 'Room code must be eight lowercase letters or numbers';
   end if;
-  if length(clean_title) < 2 or length(clean_title) > 80 then
+  if clean_title is null or length(clean_title) < 2 or length(clean_title) > 80 then
     raise exception 'Room title must be between 2 and 80 characters';
   end if;
-  if length(p_password) < 8 or length(p_password) > 128 then
+  if p_password is null or octet_length(p_password) > 72 or length(p_password) < 8 or length(p_password) > 128 then
     raise exception 'Room password must be at least 8 characters';
   end if;
 
@@ -170,7 +170,8 @@ begin
   end if;
 
   select * into room_record from public.rooms where id = lower(trim(p_room_id));
-  if room_record.id is null or crypt(p_password, room_record.password_hash) <> room_record.password_hash then
+  if p_password is null or octet_length(p_password) > 72 or room_record.id is null
+    or crypt(p_password, room_record.password_hash) is distinct from room_record.password_hash then
     raise exception 'Room code or password is incorrect';
   end if;
 
@@ -201,6 +202,7 @@ begin
   return jsonb_build_object(
     'id', room_record.id,
     'title', room_record.title,
+    'role', (select role from public.room_members where room_id = p_room_id and user_id = auth.uid()),
     'members', coalesce((select jsonb_agg(jsonb_build_object(
       'id', rm.user_id,
       'email', coalesce(u.email, 'Member'),
@@ -213,7 +215,10 @@ begin
       'email', coalesce(u.email, 'Member'),
       'details', c.details,
       'created_at', c.created_at
-    ) order by c.created_at desc) from public.room_changelog c join auth.users u on u.id = c.user_id where c.room_id = p_room_id), '[]'::jsonb)
+    ) order by c.created_at desc) from (
+      select * from public.room_changelog where room_id = p_room_id
+      order by created_at desc, id desc limit 100
+    ) c join auth.users u on u.id = c.user_id), '[]'::jsonb)
   );
 end;
 $$;
@@ -231,6 +236,18 @@ as $$
 begin
   if not public.is_room_member(p_room_id) then
     raise exception 'You are not a member of this room';
+  end if;
+  if p_action is null or p_action not in ('document_edited', 'room_renamed') then
+    raise exception 'Unsupported room event';
+  end if;
+  if jsonb_typeof(p_details) is distinct from 'object' or octet_length(p_details::text) > 4096 then
+    raise exception 'Room event details must be a small object';
+  end if;
+  if p_action = 'room_renamed' then
+    if p_details->>'title' is null or length(trim(p_details->>'title')) not between 2 and 80 then
+      raise exception 'Room title must be between 2 and 80 characters';
+    end if;
+    update public.rooms set title = trim(p_details->>'title') where id = p_room_id;
   end if;
   insert into public.room_changelog (room_id, user_id, action, details)
   values (p_room_id, auth.uid(), p_action, coalesce(p_details, '{}'::jsonb));
@@ -262,7 +279,7 @@ begin
   if not public.is_room_member(p_room_id) then
     raise exception 'You are not a member of this room';
   end if;
-  if invite_email !~ '^[^@[:space:]]+@[^@[:space:]]+[.][^@[:space:]]+$' then
+  if invite_email is null or length(invite_email) > 254 or invite_email !~ '^[^@[:space:]]+@[^@[:space:]]+[.][^@[:space:]]+$' then
     raise exception 'Enter a valid email address';
   end if;
   insert into public.room_invites (room_id, email, token_hash, invited_by)
@@ -289,8 +306,10 @@ begin
   select email into current_email from auth.users where id = current_user_id;
   select * into invite_record from public.room_invites
     where token_hash = encode(digest(p_token, 'sha256'), 'hex')
-      and accepted_at is null and expires_at > now();
-  if invite_record.id is null or lower(current_email) <> invite_record.email then
+      and accepted_at is null and expires_at > now()
+    for update;
+  if p_token is null or current_email is null or invite_record.id is null
+    or lower(current_email) is distinct from invite_record.email then
     raise exception 'This invite is invalid, expired, or belongs to another email';
   end if;
   insert into public.room_members (room_id, user_id, role)
@@ -308,5 +327,9 @@ revoke all on function public.create_room_invite(text, text) from public;
 revoke all on function public.accept_room_invite(text) from public;
 grant execute on function public.create_room_invite(text, text) to authenticated;
 grant execute on function public.accept_room_invite(text) to authenticated;
+
+-- RLS controls rows, not columns. Members must not retrieve password hashes.
+revoke select on public.rooms from anon, authenticated;
+grant select (id, title, created_by, created_at) on public.rooms to authenticated;
 
 notify pgrst, 'reload schema';
