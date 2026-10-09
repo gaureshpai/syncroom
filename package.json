@@ -39,6 +39,7 @@
     "@supabase-labs/y-supabase": "0.1.0",
     "@supabase/ssr": "latest",
     "@supabase/supabase-js": "latest",
+    "@tanstack/react-query": "^5.104.1",
     "next": "latest",
     "react": "latest",
     "react-dom": "latest",
@@ -46,12 +47,12 @@
   },
   "devDependencies": {
     "@biomejs/biome": "latest",
+    "@electric-sql/pglite": "0.5.8",
+    "@playwright/test": "1.64.0",
     "@types/node": "latest",
     "@types/react": "latest",
     "@types/react-dom": "latest",
     "tsx": "^4.23.15",
-    "typescript": "latest",
-    "@electric-sql/pglite": "0.5.8",
-    "@playwright/test": "1.64.0"
+    "typescript": "latest"
   }
 }

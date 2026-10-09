@@ -9,23 +9,28 @@ import {
   type RoomConnection,
 } from "../../lib/yjs-room";
 import { Badge, Button, Input, Label, Icon } from "../../components/ui";
+import { useQueryClient } from "@tanstack/react-query";
+import { RoomApi, errorMessage } from "../rooms/api";
+import { roomKey, useRoomSnapshot } from "../rooms/queries";
 import type { Snapshot } from "../rooms/types";
 import { initials, displayName, formatTime } from "../rooms/presentation";
 
 export function Workspace({
   user,
-  room,
+  room: initialRoom,
   accessPassword,
-  onRefresh,
   onLeave,
 }: {
   user: User;
   room: Snapshot;
   accessPassword: string;
-  onRefresh: (room: Snapshot) => void;
   onLeave: () => void;
 }) {
   const supabase = getSupabaseBrowserClient();
+  const queryClient = useQueryClient();
+  const snapshotQuery = useRoomSnapshot(user.id, initialRoom, supabase);
+  const room = snapshotQuery.data;
+  const [activityError, setActivityError] = useState("");
   const [content, setContent] = useState("");
   const [titleDraft, setTitleDraft] = useState(room.title);
   const [roomStatus, setRoomStatus] = useState<
@@ -79,26 +84,25 @@ export function Workspace({
   }, [room.id]);
 
   async function refresh() {
-    if (!supabase) return;
-    const { data, error } = await supabase.rpc("get_room_snapshot", {
-      p_room_id: room.id,
+    await queryClient.invalidateQueries({
+      queryKey: roomKey(user.id, room.id),
     });
-    if (!error && data) onRefresh(data as Snapshot);
   }
   function recordEdit(nextContent: string) {
     if (!supabase) return;
     if (editTimer.current) window.clearTimeout(editTimer.current);
     editTimer.current = window.setTimeout(async () => {
-      await supabase.rpc("record_room_event", {
-        p_room_id: room.id,
-        p_action: "document_edited",
-        p_details: {
+      try {
+        await new RoomApi(supabase).record(room.id, "document_edited", {
           words: String(
             nextContent.trim() ? nextContent.trim().split(/\s+/).length : 0,
           ),
-        },
-      });
-      await refresh();
+        });
+        setActivityError("");
+        await refresh();
+      } catch (error) {
+        setActivityError(errorMessage(error));
+      }
     }, 900);
   }
   function saveTitle() {
@@ -111,11 +115,11 @@ export function Workspace({
     if (nextTitle !== titleRef.current) {
       titleRef.current = nextTitle;
       replaceRoomTitle(roomRef.current, nextTitle);
-      void supabase?.rpc("record_room_event", {
-        p_room_id: room.id,
-        p_action: "room_renamed",
-        p_details: { title: nextTitle },
-      });
+      if (supabase)
+        void new RoomApi(supabase)
+          .record(room.id, "room_renamed", { title: nextTitle })
+          .then(refresh)
+          .catch((error) => setActivityError(errorMessage(error)));
     }
   }
   async function copyInvite() {
@@ -381,6 +385,11 @@ export function Workspace({
                   ↻
                 </button>
               </div>
+              {(snapshotQuery.error || activityError) && (
+                <p className="inline-error" role="alert">
+                  {activityError || errorMessage(snapshotQuery.error)}
+                </p>
+              )}
               <div className="tabs">
                 <button
                   className={panel === "changelog" ? "tab active" : "tab"}

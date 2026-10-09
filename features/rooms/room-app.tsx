@@ -6,9 +6,20 @@ import { LoadingScreen } from "../auth/loading-screen";
 import { AuthScreen } from "../auth/auth-screen";
 import { RoomLobby } from "./room-lobby";
 import { Workspace } from "../workspace/workspace";
-import type { Room, Snapshot } from "./types";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { RoomApi } from "./api";
+import type { Snapshot } from "./types";
 
 export function RoomApp() {
+  const [queryClient] = useState(() => new QueryClient());
+  return (
+    <QueryClientProvider client={queryClient}>
+      <RoomApplication />
+    </QueryClientProvider>
+  );
+}
+
+function RoomApplication() {
   const supabase = getSupabaseBrowserClient();
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
@@ -62,17 +73,16 @@ export function RoomApp() {
     if (!token) return;
     let cancelled = false;
     (async () => {
-      const { data: accepted, error } = await supabase.rpc(
-        "accept_room_invite",
-        { p_token: token },
-      );
-      if (cancelled || error || !accepted) return;
-      const { data: snapshot } = await supabase.rpc("get_room_snapshot", {
-        p_room_id: (accepted as Room).id,
-      });
-      if (!cancelled && snapshot) {
-        setRoom(snapshot as Snapshot);
-        window.history.replaceState({}, "", "/");
+      try {
+        const api = new RoomApi(supabase);
+        const accepted = await api.acceptInvite(token);
+        const snapshot = await api.snapshot(accepted.id);
+        if (!cancelled) {
+          setRoom(snapshot);
+          window.history.replaceState({}, "", "/");
+        }
+      } catch {
+        /* Invitation errors are surfaced by the auth lifecycle follow-up. */
       }
     })();
     return () => {
@@ -98,7 +108,6 @@ export function RoomApp() {
       user={user}
       room={room}
       accessPassword={accessPassword}
-      onRefresh={setRoom}
       onLeave={() => {
         setRoom(null);
         setAccessPassword("");
