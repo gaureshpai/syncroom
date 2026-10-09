@@ -10,6 +10,13 @@ export async function database() {
   await db.exec(`
     create role authenticated; create role anon;
     create schema auth;
+    create schema realtime;
+    create table realtime.messages (extension text);
+    alter table realtime.messages enable row level security;
+    create function realtime.topic() returns text language sql stable as
+      $$ select current_setting('realtime.topic', true) $$;
+    grant usage on schema realtime to authenticated;
+    grant select, insert on realtime.messages to authenticated;
     create table auth.users (id uuid primary key, email text);
     create function auth.uid() returns uuid language sql stable as
       $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;

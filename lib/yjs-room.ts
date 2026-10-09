@@ -1,5 +1,6 @@
 import * as Y from "yjs";
 import { SupabaseProvider } from "@supabase-labs/y-supabase";
+import { roomRealtimeClient } from "./room-realtime";
 import { getSupabaseBrowserClient } from "./supabase";
 
 export type RoomConnection = {
@@ -26,10 +27,15 @@ export function connectToRoom(
   const doc = new Y.Doc();
   const text = doc.getText("document");
   const metadata = doc.getMap<string>("metadata");
-  const provider = new SupabaseProvider(roomName, doc, supabase, {
-    awareness: true,
-    persistence: { table: "yjs_documents", storeTimeout: 1000 },
-  });
+  const provider = new SupabaseProvider(
+    roomName,
+    doc,
+    roomRealtimeClient(supabase),
+    {
+      awareness: true,
+      persistence: { table: "yjs_documents", storeTimeout: 1000 },
+    },
+  );
   let hydrated = false;
   let persistenceFailed = false;
 

@@ -50,7 +50,10 @@ document store. Vercel hosts the Next.js UI and health API.
 
 ## Security note
 
-The SQL creates private room membership policies based on `auth.uid()`. Room
+The SQL creates private room membership policies based on `auth.uid()`. Private Realtime broadcasts use `room:<id>` channels with send and receive
+membership policies on `realtime.messages`. Apply migration 002 before using
+this client on an existing database. Public channel table RLS alone does not
+authorize broadcast traffic. Room
 password verification happens inside security definer RPCs using a bcrypt hash;
 the password hash is never returned to the browser.
 
