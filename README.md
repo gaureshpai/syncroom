@@ -51,7 +51,7 @@ The Next.js app includes deployed serverless routes:
 
 | Route | Purpose |
 | --- | --- |
-| `GET /api/health` | Reports API, persistence, and transport mode |
+| `GET /api/health` | Bounded readiness probe; transport remains unverified |
 | `GET /api/rooms/:roomId` | Retired (410); use authenticated Yjs collaboration |
 | `PUT /api/rooms/:roomId` | Retired (410); plain-text writes discard CRDT history |
 
