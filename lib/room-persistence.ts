@@ -109,6 +109,7 @@ export class RoomPersistence {
       }
       try {
         await this.readUpdates();
+        this.emit(this.hasPendingWrites ? "saving" : "ready");
       } catch {
         this.emit("error");
       }
@@ -119,6 +120,10 @@ export class RoomPersistence {
       this.pulling = undefined;
     }
   }
+  get hasPendingWrites() {
+    return Boolean(this.pending.length || this.retry || this.writing);
+  }
+
   async flush(): Promise<void> {
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
