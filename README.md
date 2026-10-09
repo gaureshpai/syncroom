@@ -39,7 +39,7 @@ For the complete free collaboration setup, see [YJS_SETUP.md](YJS_SETUP.md).
 | `NEXT_PUBLIC_SUPABASE_URL` | Yes | Supabase project URL |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Yes | Supabase browser key |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | No | Legacy browser-key fallback |
-| `SUPABASE_SERVICE_ROLE_KEY` | No | Server only key for optional room metadata |
+| `SUPABASE_SERVICE_ROLE_KEY` | No | Server only key for email invitations |
 
 The app requires the URL and publishable key. It asks every visitor to sign in with a Supabase magic link before showing room controls. The app never expects a service role key in the browser.
 
@@ -52,8 +52,8 @@ The Next.js app includes deployed serverless routes:
 | Route | Purpose |
 | --- | --- |
 | `GET /api/health` | Reports API, persistence, and transport mode |
-| `GET /api/rooms/:roomId` | Loads a room document when Supabase is configured |
-| `PUT /api/rooms/:roomId` | Saves a room document when Supabase is configured |
+| `GET /api/rooms/:roomId` | Retired (410); use authenticated Yjs collaboration |
+| `PUT /api/rooms/:roomId` | Retired (410); plain-text writes discard CRDT history |
 
 The Vercel UI is intentionally not editable until Supabase Realtime and persistence are configured. This prevents false claims that a document is saved when it is not. To enable the complete production path:
 
@@ -62,7 +62,7 @@ The Vercel UI is intentionally not editable until Supabase Realtime and persiste
 3. In Vercel project settings, add `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` for Preview and Production.
 4. Redeploy the project.
 
-`SUPABASE_SERVICE_ROLE_KEY` is read only by the optional server route and must never be prefixed with `NEXT_PUBLIC_` or committed. The browser uses the public URL and publishable key for Auth, room RPCs, Realtime, and Yjs persistence.
+`SUPABASE_SERVICE_ROLE_KEY` is read only by the email invitation route and must never be prefixed with `NEXT_PUBLIC_` or committed. The browser uses the public URL and publishable key for Auth, room RPCs, Realtime, and Yjs persistence.
 
 Set Supabase Auth's site URL and redirect allow list to `NEXT_PUBLIC_SITE_URL`.
 The branded magic link template is in [`supabase/email-template.html`](supabase/email-template.html); paste it into Supabase Dashboard → Authentication → Email Templates → Magic Link.

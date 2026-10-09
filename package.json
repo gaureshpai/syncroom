@@ -33,7 +33,8 @@
     "lint": "biome lint .",
     "format": "biome format --write .",
     "format:check": "biome format .",
-    "test": "node scripts/smoke-test.mjs"
+    "test": "node --import tsx --test tests/*.test.ts",
+    "test:smoke": "node scripts/smoke-test.mjs"
   },
   "dependencies": {
     "@supabase-labs/y-supabase": "0.1.0",
@@ -45,10 +46,13 @@
     "yjs": "latest"
   },
   "devDependencies": {
+    "@biomejs/biome": "latest",
     "@types/node": "latest",
     "@types/react": "latest",
     "@types/react-dom": "latest",
+    "tsx": "^4.23.15",
     "typescript": "latest",
-    "@biomejs/biome": "latest"
+    "@electric-sql/pglite": "0.5.8",
+    "@playwright/test": "1.64.0"
   }
 }
