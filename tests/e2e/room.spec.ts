@@ -108,3 +108,24 @@ test("two isolated browser sessions converge through the actual Yjs provider", a
     await right.close();
   }
 });
+
+test("a successful rename clears the previous failed rename alert", async ({
+  page,
+}) => {
+  const db = backend();
+  await db.attach(page);
+  await signIn(page);
+  await page.getByLabel("Room name").fill("Notes");
+  await page.getByRole("button", { name: "Create private room" }).click();
+  await expect(page.getByLabel("Document content")).toBeEnabled();
+  db.failures.renames = 1;
+  const title = page.getByLabel("Project name");
+  await title.fill("First rename");
+  await title.blur();
+  await expect(page.getByRole("alert")).toContainText(
+    "Rename temporarily unavailable",
+  );
+  await title.fill("Second rename");
+  await title.blur();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});

@@ -33,8 +33,9 @@
     "lint": "biome lint .",
     "format": "biome format --write .",
     "format:check": "biome format .",
-    "test": "node --import tsx --test tests/*.test.ts tests/*.test.mjs",
-    "test:e2e": "playwright test"
+    "test": "pnpm test:smoke && node --import tsx --test tests/*.test.ts tests/*.test.mjs",
+    "test:e2e": "playwright test",
+    "test:smoke": "node scripts/smoke-test.mjs"
   },
   "dependencies": {
     "@supabase-labs/y-supabase": "0.1.0",

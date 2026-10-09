@@ -13,6 +13,7 @@ function memoryStore() {
   const rows: { sequence: number; state: string; id: string; room: string }[] =
     [];
   let fail = false;
+  let readFail = false;
   const client = {
     from(table: string) {
       let room = "",
@@ -37,7 +38,7 @@ function memoryStore() {
             data: rows
               .filter((r) => r.room === room && r.sequence > cursor)
               .slice(0, limit),
-            error: null,
+            error: readFail ? { message: "read unavailable" } : null,
           };
         },
         async maybeSingle() {
@@ -66,6 +67,9 @@ function memoryStore() {
   return {
     rows,
     client,
+    setReadFail(value: boolean) {
+      readFail = value;
+    },
     setFail(value: boolean) {
       fail = value;
     },
@@ -124,6 +128,8 @@ test("failed writes remain retryable and only acknowledgements mark saved", asyn
     await persistence.flush();
     assert.equal(states.at(-1), "error");
     assert.equal(store.rows.length, 0);
+    await persistence.pull();
+    assert.equal(states.at(-1), "error");
     store.setFail(false);
     await persistence.flush();
     assert.equal(states.at(-1), "saved");
@@ -207,5 +213,79 @@ test("append RPC rejects outsiders, is idempotent, and exposes read-only histori
     );
   } finally {
     await db.close();
+  }
+});
+
+test("a successful persistence poll recovers from a transient read failure", async () => {
+  const store = memoryStore(),
+    doc = new Y.Doc(),
+    states: string[] = [];
+  const persistence = new RoomPersistence("abcdefgh", doc, store.client, (s) =>
+    states.push(s),
+  );
+  try {
+    await persistence.ready;
+    store.setReadFail(true);
+    await persistence.pull();
+    assert.equal(states.at(-1), "error");
+    store.setReadFail(false);
+    await persistence.pull();
+    assert.equal(states.at(-1), "ready");
+  } finally {
+    await persistence.destroy();
+    doc.destroy();
+  }
+});
+test("early pulls share hydration and replay updates use the provider remote origin", async () => {
+  const source = new Y.Doc(),
+    doc = new Y.Doc(),
+    store = memoryStore();
+  source.getText("document").insert(0, "persisted");
+  store.rows.push({
+    id: "1",
+    sequence: 1,
+    room: "abcdefgh",
+    state: encodeUpdate(Y.encodeStateAsUpdate(source)),
+  });
+  let release: () => void = () => {},
+    loads = 0;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const from = store.client.from.bind(store.client);
+  const client = {
+    ...store.client,
+    from(table: string) {
+      const builder = from(table);
+      if (table === "yjs_documents")
+        (
+          builder as unknown as { maybeSingle: () => Promise<unknown> }
+        ).maybeSingle = async () => {
+          loads++;
+          await gate;
+          return { data: null, error: null };
+        };
+      return builder;
+    },
+  } as unknown as SupabaseClient;
+  const states: string[] = [],
+    origins: unknown[] = [];
+  doc.on("update", (_update, origin) => origins.push(origin));
+  const persistence = new RoomPersistence("abcdefgh", doc, client, (s) =>
+    states.push(s),
+  );
+  try {
+    const pull = persistence.pull();
+    release();
+    await Promise.all([persistence.ready, pull]);
+    assert.equal(loads, 1);
+    assert.equal(states.includes("error"), false);
+    assert.equal(doc.getText("document").toString(), "persisted");
+    assert.deepEqual(origins, ["remote"]);
+    assert.equal(persistence.hasPendingWrites, false);
+  } finally {
+    await persistence.destroy();
+    doc.destroy();
+    source.destroy();
   }
 });

@@ -13,8 +13,9 @@ export async function healthReport(
     const root = new URL(env.url);
     if (!["http:", "https:"].includes(root.protocol))
       throw new Error("Invalid Supabase URL");
-    const key = env.serviceKey ?? env.publicKey;
-    const paths = env.serviceKey
+    const serviceKey = env.serviceKey?.trim() || undefined;
+    const key = serviceKey || env.publicKey;
+    const paths = serviceKey
       ? [
           "/rest/v1/rooms?select=id&limit=0",
           "/rest/v1/yjs_updates?select=sequence&limit=0",
@@ -35,19 +36,19 @@ export async function healthReport(
         body: {
           ...base,
           status: "degraded",
-          persistence: responses.some(
-            (r) => r.status === 404 || r.status === 400,
-          )
-            ? "schema-required"
-            : "unavailable",
+          persistence:
+            serviceKey &&
+            responses.some((r) => r.status === 404 || r.status === 400)
+              ? "schema-required"
+              : "unavailable",
         },
       };
     return {
       status: 200,
       body: {
         ...base,
-        status: env.serviceKey ? "ready" : "configured",
-        persistence: env.serviceKey ? "supabase-postgres" : "unverified",
+        status: serviceKey ? "ready" : "configured",
+        persistence: serviceKey ? "supabase-postgres" : "unverified",
       },
     };
   } catch {

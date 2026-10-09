@@ -93,7 +93,10 @@ export function Workspace({
       if (supabase)
         void new RoomApi(supabase)
           .record(room.id, "room_renamed", { title: nextTitle })
-          .then(refresh)
+          .then(async () => {
+            setActivityError("");
+            await refresh();
+          })
           .catch((error) => setActivityError(errorMessage(error)));
     }
   }

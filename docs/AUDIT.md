@@ -25,7 +25,7 @@ writers must be reloaded after migration 003.
 | [9](https://github.com/gaureshpai/syncroom/pull/9) | Bounded and accurately classified readiness probes |
 | [10](https://github.com/gaureshpai/syncroom/pull/10) | Editor lifecycle, Unicode edits, history retention |
 | [11](https://github.com/gaureshpai/syncroom/pull/11) | Optional server access controls and pnpm workspace |
-| 12 | Reproducible CI, browser and migration regressions |
+| [12](https://github.com/gaureshpai/syncroom/pull/12) | Reproducible CI, browser and migration regressions |
 
 ## Verified locally before PR 12
 
@@ -71,3 +71,31 @@ are recorded in the follow-up review PR.
   replace per-user/per-room JWT authorization, TLS termination or a durable volume.
 - The installed optional server brings deprecated transitive LevelDB dependencies.
   Replacing that upstream server is a separate compatibility/migration task.
+
+## Codex review follow-up (PR 13)
+
+PR 13 is stacked on PR 12 and fixes the twelve inline Codex findings found on
+PRs 1, 4, 6, 7, 8, 9, 10 and 11. It restores the twenty static smoke contracts
+inside `pnpm test`, coalesces initial persistence loading, marks replay as remote,
+recovers read failures while retaining write failures until acknowledgement,
+clears successful rename errors, consumes recovery URL markers, retains invitations
+on ambiguous delivery, normalizes health credentials and probe classification,
+and corrects Render workspace scope and browser-safe WebSocket secrets.
+
+Local verification: twenty static smoke contracts and **39 executable tests pass**;
+typecheck, lint and production build pass. Five Playwright scenarios are defined,
+including failed-then-successful rename recovery; browser assertions remain blocked
+locally by the unavailable Chromium executable. They must not be described as passed.
+A separate clean workspace installation with the complete local lockfile passed.
+
+Actual PR 12 run [37973889259](https://github.com/gaureshpai/syncroom/actions/runs/37973889259)
+failed in both jobs at dependency installation: published lockfile package records
+were incomplete. PR 13 republishes the complete lockfile. Vercel also reported failure;
+private deployment logs were not available through the GitHub connection.
+GitGuardian flagged the synthetic JWT header in the browser fixture, which is not
+an actual credential; PR 13 generates that header instead of storing a literal.
+No scanner settings or production configuration were changed.
+
+Review resolution links refer to fixes in the successor PR. The earlier branch
+heads retain their original content until the stack lands; resolving a thread does
+not mean its original PR independently contains the correction.

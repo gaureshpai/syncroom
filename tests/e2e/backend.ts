@@ -27,7 +27,7 @@ function session(user: ReturnType<typeof identity>) {
     }),
   ).toString("base64url");
   return {
-    access_token: `eyJhbGciOiJIUzI1NiJ9.${payload}.signature`,
+    access_token: `${Buffer.from(JSON.stringify({ alg: "HS256" })).toString("base64url")}.${payload}.signature`,
     refresh_token: "test-refresh-token",
     token_type: "bearer",
     expires_in: 3600,
@@ -45,6 +45,7 @@ export function backend() {
     room: string;
     id: string;
   }[] = [];
+  const failures = { renames: 0 };
   const sockets = new Map<WebSocketRoute, string>();
   async function attach(page: Page) {
     let user = identity();
@@ -126,7 +127,13 @@ export function backend() {
           });
         return reply(null);
       }
-      if (url.pathname.includes("/rpc/record_room_event")) return reply(null);
+      if (url.pathname.includes("/rpc/record_room_event")) {
+        if (body.p_action === "room_renamed" && failures.renames > 0) {
+          failures.renames--;
+          return reply({ message: "Rename temporarily unavailable" }, 400);
+        }
+        return reply(null);
+      }
       if (url.pathname === "/rest/v1/yjs_documents") return reply(null);
       if (url.pathname === "/rest/v1/yjs_updates") {
         const room = url.searchParams.get("room")?.replace(/^eq\./, "");
@@ -211,7 +218,7 @@ export function backend() {
       socket.onClose(() => sockets.delete(socket));
     });
   }
-  return { attach, rooms, updates };
+  return { attach, rooms, updates, failures };
 }
 export async function signIn(page: Page, email = "alice@example.com") {
   await page.goto("/");
