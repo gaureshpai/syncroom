@@ -1,5 +1,6 @@
 import * as Y from "yjs";
 import { SupabaseProvider } from "@supabase-labs/y-supabase";
+import { RoomPersistence } from "./room-persistence";
 import { roomRealtimeClient } from "./room-realtime";
 import { getSupabaseBrowserClient } from "./supabase";
 
@@ -8,7 +9,7 @@ export type RoomConnection = {
   text: Y.Text;
   metadata: Y.Map<string>;
   provider: SupabaseProvider;
-  disconnect: () => void;
+  disconnect: () => Promise<void>;
 };
 
 export function connectToRoom(
@@ -20,6 +21,7 @@ export function connectToRoom(
   ) => void,
   initialTitle = "",
   onTitle: (value: string) => void = () => {},
+  onSaved: (saved: boolean) => void = () => {},
 ): RoomConnection {
   const supabase = getSupabaseBrowserClient();
   if (!supabase)
@@ -33,14 +35,25 @@ export function connectToRoom(
     roomRealtimeClient(supabase),
     {
       awareness: true,
-      persistence: { table: "yjs_documents", storeTimeout: 1000 },
+      persistence: false,
     },
   );
   let hydrated = false;
   let persistenceFailed = false;
+  let disposed = false;
+  const reportStatus = () => {
+    if (disposed) return;
+    onStatus(
+      persistenceFailed
+        ? "error"
+        : hydrated && provider.getStatus() === "connected"
+          ? "synced"
+          : provider.getStatus(),
+    );
+  };
 
   const hydrate = () => {
-    if (persistenceFailed) return;
+    if (disposed) return;
     if (text.length === 0 && initialValue)
       doc.transact(() => text.insert(0, initialValue), "hydrate");
     if (!metadata.has("title") && initialTitle)
@@ -48,7 +61,7 @@ export function connectToRoom(
     hydrated = true;
     onText(text.toString());
     onTitle(metadata.get("title") ?? initialTitle);
-    onStatus("synced");
+    reportStatus();
   };
 
   const onUpdate = (_update: Uint8Array, _origin: unknown) => {
@@ -57,20 +70,24 @@ export function connectToRoom(
   };
   const onProviderStatus = (
     status: "connecting" | "connected" | "disconnected",
-  ) => onStatus(status);
+  ) => {
+    reportStatus();
+    if (status === "connected") void persistence.pull();
+  };
   const onProviderError = () => onStatus("error");
   const onMetadataChange = () => onTitle(metadata.get("title") ?? initialTitle);
-  const onPersistenceError = () => {
-    persistenceFailed = true;
-    onStatus("error");
-  };
-  const persistence = provider.getPersistence();
+  const persistence = new RoomPersistence(roomName, doc, supabase, (state) => {
+    if (disposed) return;
+    persistenceFailed = state === "error";
+    if (state === "ready") hydrate();
+    onSaved(state === "saved");
+    reportStatus();
+  });
   doc.on("update", onUpdate);
   metadata.observe(onMetadataChange);
   provider.on("status", onProviderStatus);
   provider.on("error", onProviderError);
-  persistence?.on("error", onPersistenceError);
-  persistence?.on("synced", hydrate);
+
   onStatus("connecting");
   onText(initialValue);
 
@@ -79,12 +96,14 @@ export function connectToRoom(
     text,
     metadata,
     provider,
-    disconnect: () => {
+    disconnect: async () => {
+      if (disposed) return;
+      disposed = true;
       doc.off("update", onUpdate);
       metadata.unobserve(onMetadataChange);
       provider.off("status", onProviderStatus);
       provider.off("error", onProviderError);
-      persistence?.off("error", onPersistenceError);
+      await persistence.destroy();
       provider.destroy();
       doc.destroy();
     },

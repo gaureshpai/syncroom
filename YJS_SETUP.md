@@ -2,7 +2,7 @@
 
 Syncroom uses Supabase as the free hosted WebSocket and persistence layer. The
 `@supabase-labs/y-supabase` provider uses Supabase Realtime broadcasts for live
-Yjs updates and stores the full Yjs document state in Supabase Postgres.
+Yjs updates and appends immutable Yjs deltas in Supabase Postgres.
 
 ## Configure Supabase
 
@@ -44,9 +44,12 @@ document store. Vercel hosts the Next.js UI and health API.
 3. `SupabaseProvider` broadcasts the update over a Supabase Realtime channel.
 4. Other clients apply the update to their Y.Doc and converge through CRDT
    rules.
-5. `SupabasePersistence` debounces the complete Yjs state into
-   `public.yjs_documents`.
-6. A later browser session loads that state before the editor becomes editable.
+5. `RoomPersistence` debounces immutable deltas into `public.yjs_updates`.
+   Existing `yjs_documents` rows are read-only seeds. Migration 003 is required
+   on existing deployments; older clients lose write access to the seed table.
+6. A later browser session merges the seed and paged delta log before editing.
+   Acknowledged inserts drive the saved indicator. Ten-second polling repairs
+   missed broadcasts. Log retention/compaction remains an operational follow-up.
 
 ## Security note
 

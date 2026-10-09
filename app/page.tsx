@@ -536,13 +536,13 @@ function Workspace({
         ),
       (status) => {
         setRoomStatus(status);
-        setSaved(status === "synced");
       },
       room.title,
       (nextTitle) => {
         titleRef.current = nextTitle;
         setTitleDraft(nextTitle);
       },
+      setSaved,
     );
     roomRef.current = connection;
     return () => {
@@ -744,7 +744,9 @@ function Workspace({
             <span className="save-state">
               <span className={saved ? "save-dot" : "save-dot saving"} />{" "}
               {roomStatus === "synced"
-                ? "Saved in Supabase"
+                ? saved
+                  ? "Saved in Supabase"
+                  : "Sync ready"
                 : roomStatus === "error"
                   ? "Persistence unavailable"
                   : "Connecting"}
