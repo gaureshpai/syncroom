@@ -56,7 +56,7 @@ export function Workspace({
     () => () => {
       if (editTimer.current) window.clearTimeout(editTimer.current);
     },
-    [room.id],
+    [],
   );
   async function refresh() {
     await queryClient.invalidateQueries({

@@ -79,7 +79,7 @@ pnpm test         # Executable unit and PostgreSQL regression tests
 pnpm build        # Production build
 ```
 
-The same commands run in `.github/workflows/ci.yml` on pushes to `main` and on pull requests. Vercel can deploy this project with the default Next.js build settings.
+The same commands run in `.github/workflows/ci.yml` on pushes to `master` and on pull requests. Vercel can deploy this project with the default Next.js build settings.
 
 ## Production room flow
 
@@ -103,3 +103,7 @@ The important boundary is intentional: Vercel serves the app, while Supabase pro
 Run `pnpm install`, then `pnpm dev`.
 
 Run `pnpm check`, `pnpm test`, and `pnpm build` before deployment.
+
+## Audit verification
+
+See [docs/AUDIT.md](docs/AUDIT.md) for the PR stack, migration sequence, actual test results and deployment limitations. Run `pnpm test:e2e` after `pnpm exec playwright install chromium` for browser regressions against a production build with simulated backend services.

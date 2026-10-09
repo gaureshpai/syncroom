@@ -1,0 +1,73 @@
+# Syncroom audit and verification
+
+Audited target: `master` at `f134f57af4828cdc5e386c60bbf017767f86e953`.
+Execution: cloud workspace, independent of the user's laptop. No PRs were
+merged, auto-merge was not enabled, and no hosted production settings or SQL
+migrations were applied. Test email delivery uses mocks only.
+
+## Dependency and review order
+
+The PRs form a linear stack. Review/land them in numeric order and retarget
+each successor to master after its predecessor lands. Deploy the reviewed SQL
+migrations together with the corresponding client changes; older snapshot
+writers must be reloaded after migration 003.
+
+| PR | Scope |
+| --- | --- |
+| [1](https://github.com/gaureshpai/syncroom/pull/1) | Retire unauthenticated service-role document API |
+| [2](https://github.com/gaureshpai/syncroom/pull/2) | SQL credential, privilege, snapshot and event corrections |
+| [3](https://github.com/gaureshpai/syncroom/pull/3) | Private Realtime channels and membership policies |
+| [4](https://github.com/gaureshpai/syncroom/pull/4) | Immutable Yjs persistence, retries and acknowledgements |
+| [5](https://github.com/gaureshpai/syncroom/pull/5) | Auth, room and workspace module boundaries |
+| [6](https://github.com/gaureshpai/syncroom/pull/6) | Validated RPC abstraction and React Query snapshots |
+| [7](https://github.com/gaureshpai/syncroom/pull/7) | Auth callbacks, recovery and preview origins |
+| [8](https://github.com/gaureshpai/syncroom/pull/8) | Bounded and rate-limited invitation delivery |
+| [9](https://github.com/gaureshpai/syncroom/pull/9) | Bounded and accurately classified readiness probes |
+| [10](https://github.com/gaureshpai/syncroom/pull/10) | Editor lifecycle, Unicode edits, history retention |
+| [11](https://github.com/gaureshpai/syncroom/pull/11) | Optional server access controls and pnpm workspace |
+| 12 | Reproducible CI, browser and migration regressions |
+
+## Verified locally before PR 12
+
+- Frozen workspace installation passed. Existing dependency versions are pinned;
+  no runtime version upgrade is intended by the pinning change.
+- `pnpm check`, `pnpm lint`, `pnpm format:check`, and `pnpm build` passed.
+- `pnpm test`: **33 passed, 0 failed, 0 skipped**. These include executable
+  PostgreSQL/pgcrypto/RLS tests, immutable CRDT persistence and convergence,
+  auth callbacks, mocked invitation delivery, readiness, and real HTTP/WebSocket
+  requests to the optional server.
+- All five migrations successfully upgraded a fixture of the original schema,
+  preserved existing room data, and were reapplied successfully.
+- Four Playwright browser regressions are defined and discovered. They cover
+  signed-out/API behavior, create/edit/save and invitation errors, wrong-password
+  retries, and two browser sessions using the actual Yjs provider. Auth, database
+  and Realtime services are simulated; these are not hosted Supabase tests.
+- Local Chromium installation failed: the download returned an invalid archive.
+  Therefore local browser assertions have **not** passed. CI installs Chromium
+  separately; its actual result must be checked rather than inferred.
+
+## Remote evidence snapshot
+
+At the first full check inspection, GitHub Actions reported successful runs for
+PRs 1–10; PR 11 was in progress. Vercel commit statuses reported success for
+PRs 1–11. A deployment success does not establish that hosted Supabase migrations,
+private channel policies, password recovery allow-lists, or email credentials
+are configured correctly. Subsequent review corrections and final check results
+are recorded in the follow-up review PR.
+
+## Remaining operational limits
+
+- Review and apply migrations 001–005 to a disposable Supabase preview project
+  first. Hosted schema and Realtime behavior were not exercised with credentials.
+- Configure Auth redirect allow-lists for actual preview origins. No Auth or
+  Vercel configuration was modified by this audit.
+- Immutable delta history needs a reviewed compaction/retention strategy.
+  Bootstrap is paged, but long-lived rooms continue accumulating updates.
+- Abrupt browser termination before acknowledgement can lose pending edits;
+  there is no persistent offline write queue.
+- Invitation provider transport failures can have ambiguous delivery outcomes;
+  the Codex review follow-up addresses reservation handling for this case.
+- The optional server's shared-secret gate is for private hosting; it does not
+  replace per-user/per-room JWT authorization, TLS termination or a durable volume.
+- The installed optional server brings deprecated transitive LevelDB dependencies.
+  Replacing that upstream server is a separate compatibility/migration task.

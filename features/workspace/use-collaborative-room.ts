@@ -9,11 +9,14 @@ export function useCollaborativeRoom(roomId: string, initialTitle: string) {
   const [saved, setSaved] = useState(false);
   const roomRef = useRef<RoomConnection | null>(null);
   const titleRef = useRef(initialTitle);
+  const seed = useRef({ roomId, title: initialTitle });
+  if (seed.current.roomId !== roomId)
+    seed.current = { roomId, title: initialTitle };
   useEffect(() => {
     let active = true;
     let connection: RoomConnection | undefined;
     setContent("");
-    setTitleDraft(initialTitle);
+    setTitleDraft(seed.current.title);
     setSaved(false);
     setRoomStatus("connecting");
     void import("../../lib/yjs-room")
@@ -28,7 +31,7 @@ export function useCollaborativeRoom(roomId: string, initialTitle: string) {
           (status) => {
             if (active) setRoomStatus(status);
           },
-          initialTitle,
+          seed.current.title,
           (value) => {
             if (active) {
               titleRef.current = value;
