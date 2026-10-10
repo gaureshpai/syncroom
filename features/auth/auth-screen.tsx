@@ -12,9 +12,10 @@ export function AuthScreen({
   unavailable?: boolean;
   callbackError?: string;
 }) {
-  const authRedirectUrl = siteUrl(
-    typeof window === "undefined" ? undefined : window.location.origin,
-  );
+  // Auth actions run in the browser and use its actual origin. Server render
+  // must not invent a localhost redirect or require invitation configuration.
+  const authRedirectUrl =
+    typeof window === "undefined" ? "" : siteUrl(window.location.origin);
   const supabase = getSupabaseBrowserClient();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
