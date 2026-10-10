@@ -3,14 +3,17 @@ import { useState } from "react";
 import type { User } from "@supabase/supabase-js";
 import { getSupabaseBrowserClient } from "../../lib/supabase";
 import { Button, Input, Label } from "../../components/ui";
-import type { Room, Snapshot } from "./types";
+import { RoomApi, errorMessage } from "./api";
+import type { Snapshot } from "./types";
 import { makeCode } from "./presentation";
 
 export function RoomLobby({
   user,
   onRoom,
+  notice,
 }: {
   user: User;
+  notice?: string;
   onRoom: (room: Snapshot, password: string) => void;
 }) {
   const supabase = getSupabaseBrowserClient();
@@ -22,47 +25,50 @@ export function RoomLobby({
   const [error, setError] = useState("");
   async function loadRoom(roomId: string, passwordForRoom: string) {
     if (!supabase) return;
-    const { data, error: snapshotError } = await supabase.rpc(
-      "get_room_snapshot",
-      { p_room_id: roomId },
-    );
-    if (snapshotError) {
-      setError(snapshotError.message);
-      return;
-    }
-    onRoom(data as Snapshot, passwordForRoom);
+    const snapshot = await new RoomApi(supabase).snapshot(roomId);
+    onRoom(snapshot, passwordForRoom);
   }
   async function createRoom(event: React.FormEvent) {
     event.preventDefault();
-    if (!supabase) return;
+    if (!supabase || busy) return;
     setBusy(true);
     setError("");
-    const nextPassword = makeCode(12);
-    const nextCode = makeCode(8);
-    const { data, error: rpcError } = await supabase.rpc("create_room", {
-      p_room_id: nextCode,
-      p_title: title.trim(),
-      p_password: nextPassword,
-    });
-    if (rpcError) setError(rpcError.message);
-    else await loadRoom((data as Room).id, nextPassword);
-    setBusy(false);
+    try {
+      const nextPassword = makeCode(12);
+      const created = await new RoomApi(supabase).create(
+        makeCode(8),
+        title,
+        nextPassword,
+      );
+      await loadRoom(created.id, nextPassword);
+    } catch (error) {
+      setError(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
   }
   async function joinRoom(event: React.FormEvent) {
     event.preventDefault();
-    if (!supabase) return;
+    if (!supabase || busy) return;
     setBusy(true);
     setError("");
-    const { data, error: rpcError } = await supabase.rpc("join_room", {
-      p_room_id: roomCode.trim().toLowerCase(),
-      p_password: password,
-    });
-    if (rpcError) setError(rpcError.message);
-    else await loadRoom((data as Room).id, password);
-    setBusy(false);
+    try {
+      const joined = await new RoomApi(supabase).join(roomCode, password);
+      await loadRoom(joined.id, password);
+    } catch (error) {
+      setError(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
   }
+
   async function signOut() {
-    await supabase?.auth.signOut();
+    try {
+      const result = await supabase?.auth.signOut();
+      if (result?.error) throw result.error;
+    } catch (error) {
+      setError(errorMessage(error));
+    }
   }
   return (
     <main className="lobby-screen">
@@ -157,7 +163,11 @@ export function RoomLobby({
               </Button>
             </form>
           )}
-          {error && <p className="inline-error">{error}</p>}
+          {(error || notice) && (
+            <p role="alert" className="inline-error">
+              {error || notice}
+            </p>
+          )}
         </div>
       </section>
     </main>

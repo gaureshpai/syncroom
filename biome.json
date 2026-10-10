@@ -1,7 +1,15 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.5.15/schema.json",
   "files": {
-    "includes": ["**", "!**/.next", "!**/node_modules", "!**/output"]
+    "includes": [
+      "**",
+      "!**/.next",
+      "!**/node_modules",
+      "!**/output",
+      "!**/playwright-report",
+      "!**/test-results",
+      "!**/sync-server/data"
+    ]
   },
   "formatter": {
     "enabled": true,
@@ -13,9 +21,17 @@
     "enabled": true,
     "rules": {
       "preset": "recommended",
-      "a11y": { "noSvgWithoutTitle": "off", "useButtonType": "off" },
-      "style": { "noDescendingSpecificity": "off", "useTemplate": "off" },
-      "suspicious": { "noTemplateCurlyInString": "off" }
+      "a11y": {
+        "noSvgWithoutTitle": "off",
+        "useButtonType": "off"
+      },
+      "style": {
+        "noDescendingSpecificity": "off",
+        "useTemplate": "off"
+      },
+      "suspicious": {
+        "noTemplateCurlyInString": "off"
+      }
     }
   }
 }
