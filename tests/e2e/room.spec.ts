@@ -171,7 +171,7 @@ test("a queued rename failure remains visible after an earlier rename succeeds",
   await expect(alert).toContainText("Rename temporarily unavailable");
 });
 
-test("rapid renames are serialized and the latest title survives rejoin", async ({
+test("rapid renames stay ordered through slow snapshot reads and survive rejoin", async ({
   page,
 }) => {
   const db = backend();
@@ -208,10 +208,17 @@ test("rapid renames are serialized and the latest title survives rejoin", async 
   await page.getByRole("button", { name: "Refresh room data" }).click();
   await snapshot;
   expect(db.failures.startedRenames).toBe(1);
+  let releaseSnapshot: () => void = () => {};
+  const slowSnapshot = new Promise<void>((resolve) => {
+    releaseSnapshot = resolve;
+  });
+  db.failures.delaySnapshot = () => slowSnapshot;
   release();
   await Promise.all([first, second]);
   const [id, room] = [...db.rooms.entries()][0];
   expect(room.title).toBe("Latest title");
+  db.failures.delaySnapshot = undefined;
+  releaseSnapshot();
   await expect(
     page.getByText("Saved in Supabase", { exact: true }),
   ).toBeVisible();

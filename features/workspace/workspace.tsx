@@ -116,12 +116,14 @@ export function Workspace({
               title: nextTitle,
             }),
           )
-          .then(async () => {
+          .then(() => {
             if (version === renameVersion.current) {
               renameFailure.current = "";
               reportActivity("rename", "");
             }
-            await refresh();
+            // Snapshot reads own their query error state and must not delay
+            // subsequent writes or the signout drain.
+            void refresh().catch(() => {});
           })
           .catch((error) => {
             if (version === renameVersion.current) {

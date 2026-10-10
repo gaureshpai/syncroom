@@ -54,6 +54,7 @@ export function backend() {
     startedWrites: number;
     delayWrite?: () => Promise<void>;
     delayRename?: () => Promise<void>;
+    delaySnapshot?: () => Promise<void>;
   } = {
     renames: 0,
     startedRenames: 0,
@@ -137,6 +138,7 @@ export function backend() {
         });
       }
       if (url.pathname.includes("/rpc/get_room_snapshot")) {
+        if (failures.delaySnapshot) await failures.delaySnapshot();
         const room = rooms.get(body.p_room_id);
         return reply({
           id: body.p_room_id,
