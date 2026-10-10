@@ -85,6 +85,7 @@ export function createInviteHandler(deps: Dependencies) {
   return async (request: Request) => {
     let reserved: string | null = null;
     let sent = false;
+    let safeToDelete = true;
     try {
       const token = request.headers
         .get("authorization")
@@ -123,25 +124,35 @@ export function createInviteHandler(deps: Dependencies) {
         });
       if (linkError || !linkData.properties?.action_link)
         throw new HttpError("Could not generate sign in link", 502);
-      const response = await deps.fetch("https://api.resend.com/emails", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${deps.resendKey}`,
-          "Content-Type": "application/json",
-        },
-        signal: AbortSignal.timeout(8000),
-        body: JSON.stringify({
-          from: deps.from,
-          to: [email],
-          subject: "You have been invited to a Syncroom room",
-          html: `<!doctype html><html lang="en"><body><h1>You have been invited to Syncroom</h1><p>Open this secure link to sign in and join the shared room.</p><a href="${escapeHtml(linkData.properties.action_link)}">Join the room</a><p>If you did not expect this invitation, you can ignore this email.</p></body></html>`,
-        }),
-      });
-      if (!response.ok)
+      safeToDelete = false;
+      const response = await deps
+        .fetch("https://api.resend.com/emails", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${deps.resendKey}`,
+            "Content-Type": "application/json",
+          },
+          signal: AbortSignal.timeout(8000),
+          body: JSON.stringify({
+            from: deps.from,
+            to: [email],
+            subject: "You have been invited to a Syncroom room",
+            html: `<!doctype html><html lang="en"><body><h1>You have been invited to Syncroom</h1><p>Open this secure link to sign in and join the shared room.</p><a href="${escapeHtml(linkData.properties.action_link)}">Join the room</a><p>If you did not expect this invitation, you can ignore this email.</p></body></html>`,
+          }),
+        })
+        .catch(() => {
+          throw new HttpError(
+            "Delivery status is unknown. The invitation remains valid; check with the recipient before retrying.",
+            502,
+          );
+        });
+      if (!response.ok) {
+        safeToDelete = true;
         throw new HttpError(
           "Email delivery failed. Please try again later.",
           502,
         );
+      }
       sent = true;
       let auditRecorded = false;
       try {
@@ -167,7 +178,7 @@ export function createInviteHandler(deps: Dependencies) {
             502,
           );
     } finally {
-      if (reserved && !sent) {
+      if (reserved && !sent && safeToDelete) {
         // Never let cleanup exceptions expose provider diagnostics or turn a
         // controlled response into an unhandled rejection.
         try {
