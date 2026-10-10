@@ -158,6 +158,13 @@ The current frontend uses Supabase Realtime and does not require the optional `s
 
 ## Rollback and operations
 
+The editor accepts documents up to 256 KiB of UTF-8 text. Oversized input and
+formatting changes are rejected before mutating the shared document; the previous
+text stays available and a smaller edit can be saved. This leaves room under the
+2 MiB encoded database update limit for ordinary edits. This is not a general
+compaction or unlimited offline batching mechanism; accumulated CRDT history and
+unsaved updates still need operational monitoring.
+
 If pre-deployment migration checks fail, retain maintenance mode and do not deploy the new client. Restore the tested backup only through the reviewed recovery procedure, accounting for any writes after the backup.
 
 If the new frontend fails after users have appended deltas, rolling back to the old snapshot-only frontend is unsafe: it neither understands the delta log nor has snapshot write policies. Do not simply re-enable old writes or drop `yjs_updates`. Preserve all snapshot seeds and delta rows, stop editing, and prefer a compatible forward fix. Reconstruct a consistent snapshot from the seed plus every delta with a reviewed Yjs tool in staging before considering any old-client rollback. There is no supplied automated down migration or snapshot conversion tool. A backup restore can lose post-backup edits and must be an explicit recovery decision.

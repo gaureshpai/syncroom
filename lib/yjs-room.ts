@@ -4,6 +4,10 @@ import { RoomPersistence } from "./room-persistence";
 import { roomRealtimeClient } from "./room-realtime";
 import { getSupabaseBrowserClient } from "./supabase";
 
+// Leave ample room below the database's 2 MiB base64 update limit for CRDT
+// metadata and concurrent edits. Count bytes, rather than UTF-16 characters.
+export const MAX_DOCUMENT_BYTES = 256 * 1024;
+
 export type RoomConnection = {
   doc: Y.Doc;
   text: Y.Text;
@@ -120,6 +124,10 @@ export function replaceRoomText(
   value: string,
   origin: "local" | "remote" = "local",
 ) {
+  if (new TextEncoder().encode(value).byteLength > MAX_DOCUMENT_BYTES)
+    throw new Error(
+      "This edit exceeds the 256 KiB document limit. Your previous text is unchanged; shorten the edit and retry.",
+    );
   const current = room.text.toString();
   let start = 0;
   while (
