@@ -28,7 +28,41 @@ function firstMissingClock(
   }
   return clock;
 }
-function withoutDeletes(update: Uint8Array) {
+function unknownDeletes(
+  candidate: ReadonlyMap<number, readonly ClockRange[]>,
+  stored: ReadonlyMap<number, readonly ClockRange[]>,
+) {
+  const unknown = new Map<number, ClockRange[]>();
+  for (const [client, deletes] of candidate) {
+    const known = stored.get(client) ?? [];
+    const remaining: ClockRange[] = [];
+    let index = 0;
+    for (const range of deletes) {
+      let clock = range.clock;
+      const end = clock + range.len;
+      while (
+        index < known.length &&
+        known[index].clock + known[index].len <= clock
+      )
+        index++;
+      while (index < known.length && known[index].clock < end) {
+        const acknowledged = known[index];
+        if (acknowledged.clock > clock)
+          remaining.push({ clock, len: acknowledged.clock - clock });
+        clock = Math.max(clock, acknowledged.clock + acknowledged.len);
+        if (clock >= end) break;
+        index++;
+      }
+      if (clock < end) remaining.push({ clock, len: end - clock });
+    }
+    if (remaining.length) unknown.set(client, remaining);
+  }
+  return unknown;
+}
+function withDeletes(
+  update: Uint8Array,
+  deletes: ReadonlyMap<number, readonly ClockRange[]>,
+) {
   const clients = new Map<
     number,
     ReturnType<typeof Y.decodeUpdate>["structs"]
@@ -48,8 +82,20 @@ function withoutDeletes(update: Uint8Array) {
     encoder.writeLen(structs[0].id.clock);
     for (const struct of structs) struct.write(encoder, 0);
   }
-  encoder.writeLen(0);
+  encoder.writeLen(deletes.size);
+  for (const [client, ranges] of [...deletes].sort((a, b) => b[0] - a[0])) {
+    encoder.resetDsCurVal();
+    encoder.writeLen(client);
+    encoder.writeLen(ranges.length);
+    for (const range of ranges) {
+      encoder.writeDsClock(range.clock);
+      encoder.writeDsLen(range.len);
+    }
+  }
   return encoder.toUint8Array();
+}
+function withoutDeletes(update: Uint8Array) {
+  return withDeletes(update, new Map());
 }
 
 export type PersistenceState =
@@ -279,16 +325,11 @@ export class RoomPersistence {
       if (first !== undefined)
         missing.set(client, Math.min(missing.get(client) ?? first, first));
     }
-    const newDeletes = [...decoded.ds.clients].some(([client, deletes]) =>
-      deletes.some(
-        (range) =>
-          firstMissingClock(
-            range.clock,
-            range.len,
-            stored.ds.clients.get(client) ?? [],
-          ) !== undefined,
-      ),
+    const remainingDeletes = unknownDeletes(
+      decoded.ds.clients,
+      stored.ds.clients,
     );
+    const newDeletes = remainingDeletes.size > 0;
     if (!missing.size && !newDeletes) {
       this.pending = [];
       this.dirty = false;
@@ -297,7 +338,7 @@ export class RoomPersistence {
     for (const [client, clock] of missing) filter.set(client, clock);
     const acknowledgedVector = Y.encodeStateVector(filter);
     update = Y.diffUpdate(update, acknowledgedVector);
-    if (!newDeletes) update = withoutDeletes(update);
+    update = withDeletes(update, remainingDeletes);
     if (fitsAppend(update)) {
       this.pending = [];
       this.dirty = false;
@@ -312,7 +353,11 @@ export class RoomPersistence {
     let selected: Uint8Array | undefined;
     let count = 0;
     for (const pending of this.pending) {
-      const delta = Y.diffUpdate(pending, acknowledgedVector);
+      const rawDelta = Y.diffUpdate(pending, acknowledgedVector);
+      const delta = withDeletes(
+        rawDelta,
+        unknownDeletes(Y.decodeUpdate(rawDelta).ds.clients, stored.ds.clients),
+      );
       const decoded = Y.decodeUpdate(delta);
       if (!decoded.structs.length && !decoded.ds.clients.size) {
         count++;

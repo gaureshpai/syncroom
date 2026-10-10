@@ -1141,6 +1141,99 @@ test("near-limit deletion sets and individually bounded structs persist in separ
     assert.equal(durable.ds.clients.get(deletionClient)?.length, ranges);
     const pending = Y.decodeUpdate(Y.encodeStateAsUpdate(reloaded));
     assert.equal(pending.ds.clients.get(deletionClient)?.length, ranges);
+    const beforeTinyDelete = store.rows.length;
+    doc.getText("document").delete(0, 1);
+    await persistence.flush();
+    const tinyRows = store.rows.slice(beforeTinyDelete);
+    assert.equal(tinyRows.length, 1);
+    assert.ok(
+      tinyRows[0].state.length < 1024,
+      "a tiny new deletion must not resend the stored near-limit deletion set",
+    );
+    assert.equal(
+      Y.decodeUpdate(decodeUpdate(tinyRows[0].state)).ds.clients.has(
+        deletionClient,
+      ),
+      false,
+    );
+    for (const row of tinyRows)
+      Y.applyUpdate(reloaded, decodeUpdate(row.state));
+    assert.equal(
+      reloaded.getText("document").toString(),
+      doc.getText("document").toString(),
+    );
+    assert.equal(store.emptyAttempts, 0);
+  } finally {
+    await persistence.destroy();
+    source.destroy();
+    doc.destroy();
+    reloaded.destroy();
+  }
+});
+
+test("partially overlapping deletion ranges append only unknown intervals and reload exactly", async () => {
+  const store = cappedStore(true),
+    source = new Y.Doc(),
+    doc = new Y.Doc(),
+    reloaded = new Y.Doc();
+  const persistence = new RoomPersistence(
+    "abcdefgh",
+    doc,
+    store.client,
+    () => {},
+    60000,
+  );
+  const deletion = (ranges: { clock: number; len: number }[]) => {
+    const encoder = new Y.UpdateEncoderV1();
+    encoder.writeLen(0);
+    encoder.writeLen(1);
+    encoder.resetDsCurVal();
+    encoder.writeClient(source.clientID);
+    encoder.writeLen(ranges.length);
+    for (const range of ranges) {
+      encoder.writeDsClock(range.clock);
+      encoder.writeDsLen(range.len);
+    }
+    return encoder.toUint8Array();
+  };
+  try {
+    await persistence.ready;
+    source.getText("document").insert(0, "abcdefghij");
+    Y.applyUpdate(
+      doc,
+      Y.mergeUpdates([
+        Y.encodeStateAsUpdate(source),
+        deletion([
+          { clock: 2, len: 2 },
+          { clock: 6, len: 2 },
+        ]),
+      ]),
+      "remote",
+    );
+    await persistence.flush();
+    const count = store.rows.length;
+    Y.applyUpdate(doc, deletion([{ clock: 1, len: 8 }]), "remote");
+    await persistence.flush();
+    assert.equal(persistence.hasPendingWrites, false);
+    const delta = Y.decodeUpdate(
+      Y.mergeUpdates(
+        store.rows.slice(count).map((row) => decodeUpdate(row.state)),
+      ),
+    );
+    assert.deepEqual(
+      delta.ds.clients
+        .get(source.clientID)
+        ?.map((range) => ({ clock: range.clock, len: range.len })),
+      [
+        { clock: 1, len: 1 },
+        { clock: 4, len: 2 },
+        { clock: 8, len: 1 },
+      ],
+    );
+    for (const row of store.rows)
+      Y.applyUpdate(reloaded, decodeUpdate(row.state));
+    assert.equal(reloaded.getText("document").toString(), "aj");
+    assert.equal(doc.getText("document").toString(), "aj");
     assert.equal(store.emptyAttempts, 0);
   } finally {
     await persistence.destroy();
