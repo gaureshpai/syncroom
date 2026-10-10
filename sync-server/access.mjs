@@ -2,9 +2,9 @@ import { createHash, timingSafeEqual } from "node:crypto";
 
 export function serverConfig(env = process.env) {
   const token = env.SYNCROOM_WS_TOKEN;
-  if (!token || token.length < 32)
+  if (!token || token.length < 32 || !/^[A-Za-z0-9_-]+$/.test(token))
     throw new Error(
-      "Set SYNCROOM_WS_TOKEN to a secret of at least 32 characters",
+      "Set SYNCROOM_WS_TOKEN to a base64url secret of at least 32 characters",
     );
   const origins = new Set(
     (env.SYNCROOM_WS_ORIGINS ?? "")

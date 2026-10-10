@@ -69,3 +69,28 @@ test("upgrades reject anonymous, foreign origin and malformed room requests", ()
     401,
   );
 });
+
+test("browser-incompatible subprotocol secrets fail at startup", () => {
+  for (const token of [
+    "a".repeat(32) + "=",
+    "a".repeat(32) + "/",
+    "a".repeat(32) + " ",
+    "a".repeat(32) + ",",
+  ]) {
+    assert.throws(
+      () =>
+        serverConfig({
+          SYNCROOM_WS_TOKEN: token,
+          SYNCROOM_WS_ORIGINS: "https://app.example",
+        }),
+      /base64url/,
+    );
+  }
+  assert.equal(
+    serverConfig({
+      SYNCROOM_WS_TOKEN: "a".repeat(32) + "-_",
+      SYNCROOM_WS_ORIGINS: "https://app.example",
+    }).token.length,
+    34,
+  );
+});

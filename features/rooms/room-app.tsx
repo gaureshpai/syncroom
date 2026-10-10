@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getSupabaseBrowserClient } from "../../lib/supabase";
 import { LoadingScreen } from "../auth/loading-screen";
 import { AuthScreen } from "../auth/auth-screen";
@@ -34,26 +34,35 @@ function RoomApplication() {
     recovering,
     finishRecovery,
   } = useAuthSession(supabase);
-  const [room, setRoom] = useState<Snapshot | null>(null);
+  const userId = user?.id;
+  const previousUser = useRef(userId);
+  const [selection, setSelection] = useState<{
+    userId: string;
+    room: Snapshot;
+  } | null>(null);
+  const room = selection?.userId === userId ? selection?.room : null;
   const [accessPassword, setAccessPassword] = useState("");
   const [inviteError, setInviteError] = useState("");
   const queryClient = useQueryClient();
   useEffect(() => {
-    setRoom(null);
-    setAccessPassword("");
-    queryClient.clear();
-  }, [user?.id, queryClient]);
+    if (previousUser.current !== userId) {
+      setSelection(null);
+      setAccessPassword("");
+      queryClient.clear();
+      previousUser.current = userId;
+    }
+  }, [userId, queryClient]);
   useEffect(() => {
-    if (!supabase || !user || typeof window === "undefined") return;
+    if (!supabase || !userId || typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
     const token = params.get("inviteToken");
     if (!token) return;
     let cancelled = false;
     (async () => {
       try {
-        const snapshot = await acceptInvitation(supabase, user.id, token);
+        const snapshot = await acceptInvitation(supabase, userId, token);
         if (!cancelled) {
-          setRoom(snapshot);
+          setSelection({ userId, room: snapshot });
           window.history.replaceState({}, "", "/");
         }
       } catch (error) {
@@ -63,7 +72,7 @@ function RoomApplication() {
     return () => {
       cancelled = true;
     };
-  }, [supabase, user?.id]);
+  }, [supabase, userId]);
 
   if (authLoading) return <LoadingScreen label="Checking your sign in" />;
   if (!supabase) return <AuthScreen unavailable />;
@@ -75,18 +84,19 @@ function RoomApplication() {
         user={user}
         notice={inviteError || authError}
         onRoom={(nextRoom, password) => {
-          setRoom(nextRoom);
+          setSelection({ userId: user.id, room: nextRoom });
           setAccessPassword(password);
         }}
       />
     );
   return (
     <Workspace
+      key={room.id}
       user={user}
       room={room}
       accessPassword={accessPassword}
       onLeave={() => {
-        setRoom(null);
+        setSelection(null);
         setAccessPassword("");
       }}
     />
