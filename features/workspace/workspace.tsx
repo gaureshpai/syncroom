@@ -2,16 +2,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { User } from "@supabase/supabase-js";
 import { getSupabaseBrowserClient } from "../../lib/supabase";
-import {
-  connectToRoom,
-  replaceRoomTitle,
-  replaceRoomText,
-  type RoomConnection,
-} from "../../lib/yjs-room";
+import { replaceRoomTitle, replaceRoomText } from "../../lib/yjs-room";
 import { Badge, Button, Input, Label, Icon } from "../../components/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { RoomApi, errorMessage } from "../rooms/api";
 import { roomKey, useRoomSnapshot } from "../rooms/queries";
+import { useCollaborativeRoom } from "./use-collaborative-room";
+import { inviteEmails, deliverInvites } from "../invites/client";
 import type { Snapshot } from "../rooms/types";
 import { initials, displayName, formatTime } from "../rooms/presentation";
 
@@ -31,58 +28,37 @@ export function Workspace({
   const snapshotQuery = useRoomSnapshot(user.id, initialRoom, supabase);
   const room = snapshotQuery.data;
   const [activityError, setActivityError] = useState("");
-  const [content, setContent] = useState("");
-  const [titleDraft, setTitleDraft] = useState(room.title);
-  const [roomStatus, setRoomStatus] = useState<
-    "connecting" | "connected" | "synced" | "disconnected" | "error"
-  >("connecting");
-  const [saved, setSaved] = useState(false);
+  const {
+    content,
+    setContent,
+    titleDraft,
+    setTitleDraft,
+    roomStatus,
+    saved,
+    setSaved,
+    roomRef,
+    titleRef,
+  } = useCollaborativeRoom(room.id, room.title);
+  const editorRef = useRef<HTMLTextAreaElement | null>(null);
   const [panel, setPanel] = useState<"changelog" | "members">("changelog");
   const [showLearn, setShowLearn] = useState(false);
   const [showShare, setShowShare] = useState(false);
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteStatus, setInviteStatus] = useState("");
   const [inviteBusy, setInviteBusy] = useState(false);
-  const roomRef = useRef<RoomConnection | null>(null);
-  const titleRef = useRef(room.title);
+  const renameVersion = useRef(0);
   const editTimer = useRef<number | undefined>(undefined);
   const wordCount = useMemo(
     () => (content.trim() ? content.trim().split(/\s+/).length : 0),
     [content],
   );
 
-  useEffect(() => {
-    if (!supabase) return;
-    const connection = connectToRoom(
-      room.id,
-      "",
-      (nextContent) =>
-        setContent((currentContent) =>
-          currentContent === nextContent ? currentContent : nextContent,
-        ),
-      (status) => {
-        setRoomStatus(status);
-      },
-      room.title,
-      (nextTitle) => {
-        titleRef.current = nextTitle;
-        setTitleDraft(nextTitle);
-      },
-      setSaved,
-    );
-    roomRef.current = connection;
-    return () => {
+  useEffect(
+    () => () => {
       if (editTimer.current) window.clearTimeout(editTimer.current);
-      connection.disconnect();
-      roomRef.current = null;
-    };
-  }, [room.id, supabase]);
-
-  useEffect(() => {
-    titleRef.current = room.title;
-    setTitleDraft(room.title);
-  }, [room.id]);
-
+    },
+    [],
+  );
   async function refresh() {
     await queryClient.invalidateQueries({
       queryKey: roomKey(user.id, room.id),
@@ -115,69 +91,79 @@ export function Workspace({
     if (nextTitle !== titleRef.current) {
       titleRef.current = nextTitle;
       replaceRoomTitle(roomRef.current, nextTitle);
-      if (supabase)
+      if (supabase) {
+        const version = ++renameVersion.current;
         void new RoomApi(supabase)
           .record(room.id, "room_renamed", { title: nextTitle })
-          .then(refresh)
-          .catch((error) => setActivityError(errorMessage(error)));
+          .then(async () => {
+            if (version === renameVersion.current) setActivityError("");
+            await refresh();
+          })
+          .catch((error) => {
+            if (version === renameVersion.current)
+              setActivityError(errorMessage(error));
+          });
+      }
     }
   }
   async function copyInvite() {
-    await navigator.clipboard?.writeText(
-      "Join my Syncroom room. Code: " +
-        room.id +
-        ". Password: " +
-        accessPassword +
-        ".",
-    );
     setShowShare(true);
+    if (!accessPassword) return;
+    try {
+      if (!navigator.clipboard)
+        throw new Error(
+          "Clipboard access is unavailable. Copy the credentials below.",
+        );
+      await navigator.clipboard.writeText(
+        `Join my Syncroom room. Code: ${room.id}. Password: ${accessPassword}.`,
+      );
+      setInviteStatus("Room credentials copied.");
+    } catch (error) {
+      setInviteStatus(errorMessage(error));
+    }
   }
   async function sendInvite(event: React.FormEvent) {
     event.preventDefault();
-    const emails = Array.from(
-      new Set(
-        inviteEmail
-          .split(/[\s,;]+/)
-          .map((value) => value.trim().toLowerCase())
-          .filter((value) => value.includes("@")),
-      ),
-    );
-    if (!supabase || emails.length === 0) return;
+    if (!supabase || inviteBusy) return;
     setInviteBusy(true);
     setInviteStatus("");
-    const { data: sessionData } = await supabase.auth.getSession();
-    let sent = 0;
-    const failed: string[] = [];
-    for (const email of emails) {
-      const response = await fetch("/api/invites/email", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${sessionData.session?.access_token ?? ""}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ roomId: room.id, email }),
-      });
-      const result = (await response.json()) as { error?: string };
-      if (response.ok) sent += 1;
-      else failed.push(`${email}: ${result.error ?? "could not send"}`);
+    try {
+      const emails = inviteEmails(inviteEmail);
+      const { data, error } = await supabase.auth.getSession();
+      if (error) throw error;
+      const { sent, failed } = await deliverInvites(
+        room.id,
+        emails,
+        data.session?.access_token ?? "",
+      );
+      setInviteStatus(
+        failed.length
+          ? `${sent} sent. ${failed.join("; ")}`
+          : `${sent} invite${sent === 1 ? "" : "s"} sent.`,
+      );
+      if (!failed.length) setInviteEmail("");
+      await refresh();
+    } catch (error) {
+      setInviteStatus(errorMessage(error));
+    } finally {
+      setInviteBusy(false);
     }
-    setInviteStatus(
-      failed.length === 0
-        ? `${sent} invite${sent === 1 ? "" : "s"} sent.`
-        : `${sent} sent. ${failed.join("; ")}`,
-    );
-    if (failed.length === 0) setInviteEmail("");
-    await refresh();
-    setInviteBusy(false);
   }
   async function signOut() {
-    await supabase?.auth.signOut();
-    onLeave();
+    try {
+      if (roomRef.current && !(await roomRef.current.flush()))
+        throw new Error(
+          "Changes could not be saved. Retry before signing out.",
+        );
+      const result = await supabase?.auth.signOut();
+      if (result?.error) throw result.error;
+      onLeave();
+    } catch (error) {
+      setActivityError(errorMessage(error));
+    }
   }
   function formatSelection(marker: string) {
-    const textarea = document.querySelector<HTMLTextAreaElement>(
-      'textarea[aria-label="Document content"]',
-    );
+    const textarea = editorRef.current;
     if (!textarea || !roomRef.current || roomStatus !== "synced") return;
     const start = textarea.selectionStart;
     const end = textarea.selectionEnd;
@@ -314,6 +300,7 @@ export function Workspace({
                 <input
                   className="document-title"
                   aria-label="Project name"
+                  disabled={roomStatus !== "synced"}
                   value={titleDraft}
                   maxLength={80}
                   onChange={(event) => setTitleDraft(event.target.value)}
@@ -331,6 +318,7 @@ export function Workspace({
                     : "The document unlocks after Supabase persistence is ready."}
                 </p>
                 <textarea
+                  ref={editorRef}
                   aria-label="Document content"
                   value={content}
                   disabled={roomStatus !== "synced"}
@@ -436,7 +424,11 @@ export function Workspace({
                           ? "created this room"
                           : entry.action === "member_joined"
                             ? "joined the room"
-                            : "edited the document"}
+                            : entry.action === "invite_sent"
+                              ? "sent an invitation"
+                              : entry.action === "room_renamed"
+                                ? "renamed the room"
+                                : "edited the document"}
                         <time>{formatTime(entry.created_at)}</time>
                       </p>
                     ))

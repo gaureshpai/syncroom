@@ -31,6 +31,7 @@ Run `pnpm dev` and open `http://localhost:3000`. The SQL setup is in
 [`supabase/schema.sql`](supabase/schema.sql).
 
 For the complete free collaboration setup, see [YJS_SETUP.md](YJS_SETUP.md).
+For an existing deployment, follow [the ordered migration and rollout runbook](docs/ROLLOUT.md) before deploying the audit changes.
 
 ## Environment variables
 
@@ -41,7 +42,7 @@ For the complete free collaboration setup, see [YJS_SETUP.md](YJS_SETUP.md).
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | No | Legacy browser-key fallback |
 | `SUPABASE_SERVICE_ROLE_KEY` | No | Server only key for email invitations |
 
-The app requires the URL and publishable key. It asks every visitor to sign in with a Supabase magic link before showing room controls. The app never expects a service role key in the browser.
+The app requires the URL and publishable key. It asks every visitor to sign in before showing room controls; password and email link flows are supported. The app never expects a service role key in the browser.
 
 The editor uses a real Yjs `Y.Doc` and `Y.Text`. `SupabaseProvider` sends CRDT updates over Supabase Realtime WebSockets, and `SupabasePersistence` stores the Yjs state in Postgres. No OnlyOffice license or separate WebSocket server is required.
 
@@ -79,7 +80,7 @@ pnpm test         # Executable unit and PostgreSQL regression tests
 pnpm build        # Production build
 ```
 
-The same commands run in `.github/workflows/ci.yml` on pushes to `main` and on pull requests. Vercel can deploy this project with the default Next.js build settings.
+The same commands run in `.github/workflows/ci.yml` on pushes to `master` and on pull requests. Vercel can deploy this project with the default Next.js build settings.
 
 ## Production room flow
 
@@ -103,3 +104,7 @@ The important boundary is intentional: Vercel serves the app, while Supabase pro
 Run `pnpm install`, then `pnpm dev`.
 
 Run `pnpm check`, `pnpm test`, and `pnpm build` before deployment.
+
+## Audit verification
+
+See [docs/AUDIT.md](docs/AUDIT.md) for the PR stack, migration sequence, actual test results and deployment limitations. Run `pnpm test:e2e` after `pnpm exec playwright install chromium` for browser regressions against a production build with simulated backend services.
