@@ -10,9 +10,11 @@ function handler(
     fail?: boolean;
     rate?: boolean;
     audit?: boolean;
+    link?: boolean;
+    cleanup?: boolean;
   } = {},
 ) {
-  const deleted: string[] = [],
+  const invalidated: { id: string; expires_at: string }[] = [],
     requests: { html: string; redirect: string }[] = [];
   let redirect = "";
   const admin = {
@@ -21,6 +23,8 @@ function handler(
       admin: {
         generateLink: async (args: { options: { redirectTo: string } }) => {
           redirect = args.options.redirectTo;
+          if (options.link)
+            return { data: {}, error: { message: "secret link error" } };
           return {
             data: {
               properties: { action_link: 'https://auth.example/?a=1&b="x"' },
@@ -32,10 +36,11 @@ function handler(
     },
     from() {
       return {
-        delete() {
+        update(values: { expires_at: string }) {
           return {
             eq: async (_key: string, id: string) => {
-              deleted.push(id);
+              invalidated.push({ id, ...values });
+              if (options.cleanup) throw new Error("secret cleanup error");
               return { error: null };
             },
           };
@@ -53,7 +58,7 @@ function handler(
         : { data: { id: "invite-id", token: "secret" }, error: null },
   } as unknown as SupabaseClient;
   return {
-    deleted,
+    invalidated,
     requests,
     post: createInviteHandler({
       admin,
@@ -110,15 +115,17 @@ test("delivery uses preview URLs, escapes HTML and preserves sent status after a
     "https://preview.example/?inviteToken=secret",
   );
   assert.match(h.requests[0].html, /&amp;b=&quot;x&quot;/);
-  assert.equal(h.deleted.length, 0);
+  assert.equal(h.invalidated.length, 0);
 });
-test("delivery failures remove reserved invites and redact upstream diagnostics", async () => {
+test("delivery failures expire reserved invites and redact upstream diagnostics", async () => {
   const h = handler({ fail: true });
   const response = await h.post(
     request({ roomId: "abcdefgh", email: "a@example.com" }),
   );
   assert.equal(response.status, 502);
-  assert.deepEqual(h.deleted, ["invite-id"]);
+  assert.deepEqual(h.invalidated, [
+    { id: "invite-id", expires_at: "1970-01-01T00:00:00.000Z" },
+  ]);
   assert.doesNotMatch(
     JSON.stringify(await response.json()),
     /sensitive|resend-secret/,
@@ -158,10 +165,130 @@ test("ambiguous email delivery retains the invite and discourages duplicate retr
     request({ roomId: "abcdefgh", email: "a@example.com" }),
   );
   assert.equal(response.status, 502);
-  assert.deepEqual(h.deleted, []);
+  assert.deepEqual(h.invalidated, []);
   assert.equal(h.requests.length, 1);
   assert.match(
     (await response.json()).error,
     /unknown.*remains valid.*before retrying/,
   );
+});
+
+test("link-generation failures expire attempts and cleanup errors stay controlled", async () => {
+  for (const cleanup of [false, true]) {
+    const h = handler({ link: true, cleanup });
+    const response = await h.post(
+      request({ roomId: "abcdefgh", email: "a@example.com" }),
+    );
+    assert.equal(response.status, 502);
+    assert.equal(h.requests.length, 0);
+    assert.equal(h.invalidated.length, 1);
+    assert.doesNotMatch(JSON.stringify(await response.json()), /secret/);
+  }
+});
+
+test("failed delivery attempts remain rate limited and their tokens cannot join", async () => {
+  const db = await database();
+  const tokens: string[] = [];
+  try {
+    await identity(db, owner);
+    await db.query(
+      "select public.create_room('abcdefgh', 'Notes', 'password123')",
+    );
+    const admin = {
+      auth: {
+        getUser: async () => ({ data: { user: { id: owner } }, error: null }),
+        admin: {
+          generateLink: async () => ({
+            data: { properties: { action_link: "https://auth.example/" } },
+            error: null,
+          }),
+        },
+      },
+      from: () => ({
+        update: (values: { expires_at: string }) => ({
+          eq: async (_key: string, id: string) => {
+            await db.query(
+              "update public.room_invites set expires_at = $1 where id = $2",
+              [values.expires_at, id],
+            );
+            return { error: null };
+          },
+        }),
+      }),
+    } as unknown as SupabaseClient;
+    const caller = {
+      rpc: async () => {
+        try {
+          const { rows } = await db.query<{
+            invite: { id: string; token: string };
+          }>(
+            "select public.create_room_invite('abcdefgh', 'member@example.com') as invite",
+          );
+          tokens.push(rows[0].invite.token);
+          return { data: rows[0].invite, error: null };
+        } catch (error) {
+          return { data: null, error };
+        }
+      },
+    } as unknown as SupabaseClient;
+    const post = createInviteHandler({
+      admin,
+      caller: () => caller,
+      redirectUrl: "https://preview.example",
+      resendKey: "key",
+      from: "invites@example.com",
+      fetch: (async () =>
+        new Response("rejected", { status: 400 })) as typeof fetch,
+    });
+    for (let i = 0; i < 20; i++)
+      assert.equal(
+        (
+          await post(
+            request({ roomId: "abcdefgh", email: "member@example.com" }),
+          )
+        ).status,
+        502,
+      );
+    assert.equal(
+      (await post(request({ roomId: "abcdefgh", email: "member@example.com" })))
+        .status,
+      429,
+    );
+    // Move each exhausted minute window into the same hour. Failed attempts
+    // must also exhaust the hourly ceiling rather than disappearing on cleanup.
+    for (let batch = 0; batch < 4; batch++) {
+      await db.query(
+        "update public.room_invites set created_at = now() - interval '2 minutes'",
+      );
+      for (let i = 0; i < 20; i++)
+        assert.equal(
+          (
+            await post(
+              request({ roomId: "abcdefgh", email: "member@example.com" }),
+            )
+          ).status,
+          502,
+        );
+    }
+    await db.query(
+      "update public.room_invites set created_at = now() - interval '2 minutes'",
+    );
+    assert.equal(
+      (await post(request({ roomId: "abcdefgh", email: "member@example.com" })))
+        .status,
+      429,
+    );
+    const { rows } = await db.query<{ count: number }>(
+      "select count(*)::int as count from public.room_invites where expires_at < now()",
+    );
+    assert.equal(rows[0].count, 100);
+    await identity(db, "22222222-2222-4222-8222-222222222222");
+    for (const token of tokens)
+      await assert.rejects(
+        db.query("select public.accept_room_invite($1)", [token]),
+        /expired|invalid/i,
+      );
+  } finally {
+    await db.close();
+  }
 });

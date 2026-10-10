@@ -1,16 +1,16 @@
 "use client";
-import { useEffect, useMemo, useRef, useState } from "react";
 import type { User } from "@supabase/supabase-js";
-import { getSupabaseBrowserClient } from "../../lib/supabase";
-import { replaceRoomTitle, replaceRoomText } from "../../lib/yjs-room";
-import { Badge, Button, Input, Label, Icon } from "../../components/ui";
 import { useQueryClient } from "@tanstack/react-query";
-import { RoomApi, errorMessage } from "../rooms/api";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Badge, Button, Icon, Input, Label } from "../../components/ui";
+import { getSupabaseBrowserClient } from "../../lib/supabase";
+import { replaceRoomText, replaceRoomTitle } from "../../lib/yjs-room";
+import { deliverInvites, inviteEmails } from "../invites/client";
+import { errorMessage, RoomApi } from "../rooms/api";
+import { displayName, formatTime, initials } from "../rooms/presentation";
 import { roomKey, useRoomSnapshot } from "../rooms/queries";
-import { useCollaborativeRoom } from "./use-collaborative-room";
-import { inviteEmails, deliverInvites } from "../invites/client";
 import type { Snapshot } from "../rooms/types";
-import { initials, displayName, formatTime } from "../rooms/presentation";
+import { useCollaborativeRoom } from "./use-collaborative-room";
 
 export function Workspace({
   user,
@@ -27,7 +27,10 @@ export function Workspace({
   const queryClient = useQueryClient();
   const snapshotQuery = useRoomSnapshot(user.id, initialRoom, supabase);
   const room = snapshotQuery.data;
-  const [activityError, setActivityError] = useState("");
+  const [activityErrors, setActivityErrors] = useState<
+    Partial<Record<"edit" | "rename" | "signout", string>>
+  >({});
+  const activityError = Object.values(activityErrors).filter(Boolean).join(" ");
   const {
     content,
     setContent,
@@ -46,7 +49,11 @@ export function Workspace({
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteStatus, setInviteStatus] = useState("");
   const [inviteBusy, setInviteBusy] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const renameVersion = useRef(0);
+  const renameQueue = useRef<Promise<void>>(Promise.resolve());
+  const renameFailure = useRef("");
+  const editVersion = useRef(0);
   const editTimer = useRef<number | undefined>(undefined);
   const wordCount = useMemo(
     () => (content.trim() ? content.trim().split(/\s+/).length : 0),
@@ -64,8 +71,15 @@ export function Workspace({
       queryKey: roomKey(user.id, room.id),
     });
   }
+  function reportActivity(
+    operation: "edit" | "rename" | "signout",
+    message: string,
+  ) {
+    setActivityErrors((current) => ({ ...current, [operation]: message }));
+  }
   function recordEdit(nextContent: string) {
     if (!supabase) return;
+    const version = ++editVersion.current;
     if (editTimer.current) window.clearTimeout(editTimer.current);
     editTimer.current = window.setTimeout(async () => {
       try {
@@ -74,34 +88,48 @@ export function Workspace({
             nextContent.trim() ? nextContent.trim().split(/\s+/).length : 0,
           ),
         });
-        setActivityError("");
+        if (version === editVersion.current) reportActivity("edit", "");
         await refresh();
       } catch (error) {
-        setActivityError(errorMessage(error));
+        if (version === editVersion.current)
+          reportActivity("edit", errorMessage(error));
       }
     }, 900);
   }
   function saveTitle() {
     const nextTitle = titleDraft.trim();
-    if (!roomRef.current || roomStatus !== "synced") return;
+    if (!roomRef.current || roomStatus !== "synced" || signingOut) return;
     if (nextTitle.length < 2 || nextTitle.length > 80) {
       setTitleDraft(titleRef.current);
       return;
     }
-    if (nextTitle !== titleRef.current) {
+    if (nextTitle !== titleRef.current || renameFailure.current) {
       titleRef.current = nextTitle;
       replaceRoomTitle(roomRef.current, nextTitle);
       if (supabase) {
         const version = ++renameVersion.current;
-        void new RoomApi(supabase)
-          .record(room.id, "room_renamed", { title: nextTitle })
-          .then(async () => {
-            if (version === renameVersion.current) setActivityError("");
-            await refresh();
+        // Ordering the requests also orders their database writes. Callback
+        // version guards alone cannot stop an older RPC overwriting the title.
+        renameQueue.current = renameQueue.current
+          .then(() =>
+            new RoomApi(supabase).record(room.id, "room_renamed", {
+              title: nextTitle,
+            }),
+          )
+          .then(() => {
+            if (version === renameVersion.current) {
+              renameFailure.current = "";
+              reportActivity("rename", "");
+            }
+            // Snapshot reads own their query error state and must not delay
+            // subsequent writes or the signout drain.
+            void refresh().catch(() => {});
           })
           .catch((error) => {
-            if (version === renameVersion.current)
-              setActivityError(errorMessage(error));
+            if (version === renameVersion.current) {
+              renameFailure.current = errorMessage(error);
+              reportActivity("rename", renameFailure.current);
+            }
           });
       }
     }
@@ -150,21 +178,31 @@ export function Workspace({
     }
   }
   async function signOut() {
+    if (signingOut) return;
+    setSigningOut(true);
     try {
       if (roomRef.current && !(await roomRef.current.flush()))
         throw new Error(
           "Changes could not be saved. Retry before signing out.",
         );
+      await renameQueue.current;
+      if (renameFailure.current)
+        throw new Error(
+          "Room title could not be recorded. Retry the rename before signing out.",
+        );
       const result = await supabase?.auth.signOut();
       if (result?.error) throw result.error;
       onLeave();
     } catch (error) {
-      setActivityError(errorMessage(error));
+      reportActivity("signout", errorMessage(error));
+    } finally {
+      setSigningOut(false);
     }
   }
   function formatSelection(marker: string) {
     const textarea = editorRef.current;
-    if (!textarea || !roomRef.current || roomStatus !== "synced") return;
+    if (!textarea || !roomRef.current || roomStatus !== "synced" || signingOut)
+      return;
     const start = textarea.selectionStart;
     const end = textarea.selectionEnd;
     const selected = content.slice(start, end) || "text";
@@ -196,6 +234,7 @@ export function Workspace({
             className="avatar avatar-you"
             onClick={signOut}
             aria-label="Sign out"
+            disabled={signingOut}
           >
             {initials(user.email ?? "you")}
           </button>
@@ -300,7 +339,7 @@ export function Workspace({
                 <input
                   className="document-title"
                   aria-label="Project name"
-                  disabled={roomStatus !== "synced"}
+                  disabled={roomStatus !== "synced" || signingOut}
                   value={titleDraft}
                   maxLength={80}
                   onChange={(event) => setTitleDraft(event.target.value)}
@@ -321,7 +360,7 @@ export function Workspace({
                   ref={editorRef}
                   aria-label="Document content"
                   value={content}
-                  disabled={roomStatus !== "synced"}
+                  disabled={roomStatus !== "synced" || signingOut}
                   placeholder="Write the first line in this shared document."
                   onChange={(event) => {
                     setContent(event.target.value);
@@ -441,7 +480,7 @@ export function Workspace({
       </div>
       <footer className="footer">
         <span>Authenticated room · Yjs CRDT · Supabase Realtime</span>
-        <button className="footer-link" onClick={signOut}>
+        <button className="footer-link" onClick={signOut} disabled={signingOut}>
           Sign out
         </button>
       </footer>
