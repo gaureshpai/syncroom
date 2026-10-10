@@ -1006,3 +1006,61 @@ test("oversized unresolved broadcast persists bounded client suffixes before pre
     for (const sender of senders) sender.destroy();
   }
 });
+
+test("deletion-only broadcast persists before its missing insertion arrives", async () => {
+  const store = cappedStore(true),
+    source = new Y.Doc(),
+    doc = new Y.Doc(),
+    reloaded = new Y.Doc();
+  const persistence = new RoomPersistence(
+    "abcdefgh",
+    doc,
+    store.client,
+    () => {},
+    60000,
+  );
+  try {
+    await persistence.ready;
+    source.getText("document").insert(0, "abc");
+    const insertion = Y.encodeStateAsUpdate(source);
+    const vector = Y.encodeStateVector(source);
+    source.getText("document").delete(0, 3);
+    const deletion = Y.encodeStateAsUpdate(source, vector);
+    const decoded = Y.decodeUpdate(deletion);
+    assert.equal(decoded.structs.length, 0);
+    assert.ok(decoded.ds.clients.size > 0);
+    Y.applyUpdate(doc, deletion, "remote");
+    await persistence.flush();
+    assert.equal(persistence.hasPendingWrites, false);
+    assert.equal(
+      store.rows.length,
+      1,
+      "received deletion must be durable before insertion exists locally",
+    );
+    const deletionRow = decodeUpdate(store.rows[0].state);
+    assert.equal(Y.decodeUpdate(deletionRow).structs.length, 0);
+    assert.ok(Y.decodeUpdate(deletionRow).ds.clients.size > 0);
+    // A fresh client learns the deletion from storage before a late insertion
+    // broadcast. It must never restore content that was already deleted.
+    Y.applyUpdate(reloaded, deletionRow);
+    Y.applyUpdate(reloaded, insertion, "remote");
+    assert.equal(reloaded.getText("document").toString(), "");
+    Y.applyUpdate(doc, insertion, "remote");
+    await persistence.flush();
+    assert.equal(persistence.hasPendingWrites, false);
+    const fresh = new Y.Doc();
+    try {
+      for (const row of store.rows)
+        Y.applyUpdate(fresh, decodeUpdate(row.state));
+      assert.equal(fresh.getText("document").toString(), "");
+    } finally {
+      fresh.destroy();
+    }
+    assert.equal(store.emptyAttempts, 0);
+  } finally {
+    await persistence.destroy();
+    source.destroy();
+    doc.destroy();
+    reloaded.destroy();
+  }
+});

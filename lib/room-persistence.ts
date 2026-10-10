@@ -81,13 +81,19 @@ export class RoomPersistence {
     )
       return;
     // An unresolved broadcast fires afterTransaction but no update event.
-    // Preserve its pending structs even before their missing prefix arrives.
-    const encoded = Y.encodeStateAsUpdate(this.doc);
+    // Preserve pending structs and deletes before their missing prefix arrives.
+    const decoded = Y.decodeUpdate(Y.encodeStateAsUpdate(this.doc));
     if (
-      !Y.decodeUpdate(encoded).structs.some(
+      !decoded.structs.some(
         (struct) =>
           struct.id.clock + struct.length >
           (transaction.afterState.get(struct.id.client) ?? 0),
+      ) &&
+      ![...decoded.ds.clients].some(([client, ranges]) =>
+        ranges.some(
+          (range) =>
+            range.clock + range.len > (transaction.afterState.get(client) ?? 0),
+        ),
       )
     )
       return;
