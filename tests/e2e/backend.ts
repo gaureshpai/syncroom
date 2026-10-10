@@ -48,8 +48,20 @@ export function backend() {
   const failures: {
     renames: number;
     startedRenames: number;
+    writes: number;
+    passwordUpdates: number;
+    logoutRequests: number;
+    startedWrites: number;
+    delayWrite?: () => Promise<void>;
     delayRename?: () => Promise<void>;
-  } = { renames: 0, startedRenames: 0 };
+  } = {
+    renames: 0,
+    startedRenames: 0,
+    writes: 0,
+    passwordUpdates: 0,
+    logoutRequests: 0,
+    startedWrites: 0,
+  };
   const sockets = new Map<WebSocketRoute, string>();
   async function attach(page: Page) {
     let user = identity();
@@ -80,8 +92,16 @@ export function backend() {
         user = identity(body.email ?? user.email);
         return reply(session(user));
       }
-      if (url.pathname === "/auth/v1/user") return reply(user);
-      if (url.pathname === "/auth/v1/logout") return reply({});
+      if (url.pathname === "/auth/v1/user") {
+        if (request.method() === "PUT") {
+          failures.passwordUpdates++;
+        }
+        return reply(user);
+      }
+      if (url.pathname === "/auth/v1/logout") {
+        failures.logoutRequests++;
+        return reply({});
+      }
       if (url.pathname === "/auth/v1/recover") return reply({});
       if (url.pathname.includes("/rpc/create_room")) {
         rooms.set(body.p_room_id, {
@@ -134,6 +154,12 @@ export function backend() {
         });
       }
       if (url.pathname.includes("/rpc/append_room_update")) {
+        failures.startedWrites++;
+        if (failures.delayWrite) await failures.delayWrite();
+        if (failures.writes > 0) {
+          failures.writes--;
+          return reply({ message: "Persistence temporarily unavailable" }, 500);
+        }
         if (!updates.some((row) => row.id === body.p_id))
           updates.push({
             sequence: updates.length + 1,
