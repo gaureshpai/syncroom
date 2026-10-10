@@ -97,3 +97,23 @@ test("one-time invitations are accepted once across duplicate effects", async ()
   assert.equal(accepted, 1);
   assert.deepEqual(first, second);
 });
+
+test("recovery query markers are consumed without losing invitation parameters", async () => {
+  const client = {
+    auth: { exchangeCodeForSession: async () => ({ error: null }) },
+  } as unknown as SupabaseClient;
+  for (const query of [
+    "type=recovery&code=secret&inviteToken=invite",
+    "type=recovery&inviteToken=invite",
+  ]) {
+    let path = "";
+    await consumeAuthCallback(
+      client,
+      `https://preview.example/?${query}`,
+      (v) => {
+        path = v;
+      },
+    );
+    assert.equal(path, "/?inviteToken=invite");
+  }
+});

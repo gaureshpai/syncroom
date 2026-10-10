@@ -16,6 +16,10 @@ export async function consumeAuthCallback(
   const access = hash.get("access_token"),
     refresh = hash.get("refresh_token");
   const key = code ?? (access && refresh ? access : null);
+  if (url.searchParams.get("type") === "recovery") {
+    url.searchParams.delete("type");
+    if (!key) replace(`${url.pathname}${url.search}${url.hash}`);
+  }
   if (!key) return;
   let callback = callbacks.get(client);
   if (callback?.key !== key) {
