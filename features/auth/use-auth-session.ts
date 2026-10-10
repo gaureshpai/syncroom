@@ -30,13 +30,10 @@ export function useAuthSession(client: SupabaseClient | null) {
     });
     void (async () => {
       try {
-        const callbackUrl = new URL(window.location.href);
-        const recovery =
-          callbackUrl.searchParams.get("type") === "recovery" ||
-          new URLSearchParams(callbackUrl.hash.slice(1)).get("type") ===
-            "recovery";
-        await consumeAuthCallback(client, window.location.href, (url) =>
-          window.history.replaceState({}, "", url),
+        const recovery = await consumeAuthCallback(
+          client,
+          window.location.href,
+          (url) => window.history.replaceState({}, "", url),
         );
         const beforeSession = revision;
         const result = await client.auth.getSession();

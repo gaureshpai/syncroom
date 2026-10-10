@@ -53,7 +53,14 @@ test("password recovery completes once and a reload returns to the lobby", async
   const db = backend();
   await db.attach(page);
   await signIn(page);
-  await page.goto("/?type=recovery");
+  await page.context().addCookies([
+    {
+      name: "syncroom-auth-code-verifier",
+      value: `base64-${Buffer.from(JSON.stringify("test-recovery-verifier")).toString("base64url")}`,
+      url: "http://127.0.0.1:3100",
+    },
+  ]);
+  await page.goto("/?type=recovery&code=valid-recovery-code");
   await expect(
     page.getByRole("heading", { name: "Choose a new password" }),
   ).toBeVisible();
@@ -329,4 +336,19 @@ test("successful password signin clears an expired callback error without reload
   await expect(
     page.getByText("Authentication code expired", { exact: true }),
   ).toHaveCount(0);
+});
+
+test("a bare recovery marker cannot send an existing session into password recovery", async ({
+  page,
+}) => {
+  const db = backend();
+  await db.attach(page);
+  await signIn(page);
+  await page.goto("/?type=recovery");
+  await expect(
+    page.getByRole("button", { name: "Create private room" }),
+  ).toBeVisible();
+  await expect(page.getByLabel("New password")).toHaveCount(0);
+  await expect(page).toHaveURL(/\/$/);
+  expect(db.failures.passwordUpdates).toBe(0);
 });
