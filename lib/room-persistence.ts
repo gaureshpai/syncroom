@@ -175,6 +175,10 @@ export class RoomPersistence {
     if (fitsAppend(update)) {
       this.pending = [];
       this.dirty = false;
+      const decoded = Y.decodeUpdate(update);
+      // A poll may acknowledge the same broadcast before our debounce flush.
+      // No-op RPC failures must not turn already durable state into a retry.
+      if (!decoded.structs.length && !decoded.ds.clients.size) return;
       return { id: crypto.randomUUID(), state: encodeUpdate(update) };
     }
     // Keep each RPC below the SQL limit. Remaining state stays dirty until a
@@ -223,7 +227,13 @@ export class RoomPersistence {
     if (!this.retry && !this.pending.length && !this.dirty) return;
     let batch: { id: string; state: string };
     try {
-      batch = this.retry ?? this.nextBatch();
+      const next = this.retry ?? this.nextBatch();
+      if (!next) {
+        this.writeFailed = false;
+        this.emit(this.acknowledged ? "saved" : "ready");
+        return;
+      }
+      batch = next;
     } catch {
       this.writeFailed = true;
       this.emit("error");

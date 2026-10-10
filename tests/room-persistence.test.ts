@@ -585,10 +585,11 @@ test("out-of-order broadcast resolved during durable replay remains a dependency
   }
 });
 
-function cappedStore() {
+function cappedStore(rejectEmpty = false) {
   const store = memoryStore();
   const append = store.client.rpc.bind(store.client);
   const attemptedSizes: number[] = [];
+  let emptyAttempts = 0;
   const client = {
     ...store.client,
     rpc: async (
@@ -596,12 +597,27 @@ function cappedStore() {
       args: { p_id: string; p_room: string; p_state: string },
     ) => {
       attemptedSizes.push(args.p_state.length);
+      const decoded = Y.decodeUpdate(decodeUpdate(args.p_state));
+      if (!decoded.structs.length && !decoded.ds.clients.size) {
+        emptyAttempts++;
+        if (rejectEmpty)
+          return {
+            error: { code: "network", message: "No-op append unavailable" },
+          };
+      }
       if (args.p_state.length > 2 * 1024 * 1024)
         return { error: { code: "P0001", message: "Invalid update payload" } };
       return append(name, args);
     },
   } as unknown as SupabaseClient;
-  return { ...store, client, attemptedSizes };
+  return {
+    ...store,
+    client,
+    attemptedSizes,
+    get emptyAttempts() {
+      return emptyAttempts;
+    },
+  };
 }
 
 test("rapid near-limit replacements persist under the strict append payload cap", async () => {
@@ -808,5 +824,123 @@ test("bounded client partitions acknowledge unresolved dependencies without losi
     doc.destroy();
     reloaded.destroy();
     for (const sender of senders) sender.destroy();
+  }
+});
+
+test("fully acknowledged oversized aggregate requires no final no-op RPC to permit signout", async () => {
+  const store = cappedStore(true),
+    doc = new Y.Doc(),
+    reloaded = new Y.Doc();
+  const senders = Array.from({ length: 9 }, () => new Y.Doc());
+  const persistence = new RoomPersistence(
+    "abcdefgh",
+    doc,
+    store.client,
+    () => {},
+    60000,
+  );
+  try {
+    await persistence.ready;
+    const aggregate = Y.mergeUpdates(
+      senders.map((sender, i) => {
+        sender.getText("document").insert(0, String(i).repeat(250 * 1024));
+        return Y.encodeStateAsUpdate(sender);
+      }),
+    );
+    Y.applyUpdate(doc, aggregate, "remote");
+    const expected = doc.getText("document").toString();
+    await persistence.flush();
+    for (const row of store.rows)
+      Y.applyUpdate(reloaded, decodeUpdate(row.state));
+    assert.equal(
+      reloaded.getText("document").toString(),
+      expected,
+      "all actual content is already durable",
+    );
+    assert.equal(
+      store.emptyAttempts,
+      0,
+      "no redundant RPC should be required after content acknowledgements",
+    );
+    assert.equal(
+      persistence.hasPendingWrites,
+      false,
+      "signout must not depend on an unnecessary no-op append",
+    );
+  } finally {
+    await persistence.destroy();
+    doc.destroy();
+    reloaded.destroy();
+    for (const sender of senders) sender.destroy();
+  }
+});
+
+test("duplicate already durable broadcast does not require an empty append", async () => {
+  const store = cappedStore(true),
+    doc = new Y.Doc(),
+    source = new Y.Doc();
+  source.getText("document").insert(0, "durable");
+  const update = Y.encodeStateAsUpdate(source);
+  store.rows.push({
+    id: "seed",
+    sequence: 1,
+    room: "abcdefgh",
+    state: encodeUpdate(update),
+  });
+  const persistence = new RoomPersistence(
+    "abcdefgh",
+    doc,
+    store.client,
+    () => {},
+    60000,
+  );
+  try {
+    await persistence.ready;
+    Y.applyUpdate(doc, update, "remote");
+    await persistence.flush();
+    assert.equal(persistence.hasPendingWrites, false);
+    assert.equal(store.attemptedSizes.length, 0);
+    assert.equal(store.emptyAttempts, 0);
+    assert.equal(store.rows.length, 1);
+  } finally {
+    await persistence.destroy();
+    doc.destroy();
+    source.destroy();
+  }
+});
+
+test("a pending broadcast acknowledged by another peer before flush needs no empty RPC", async () => {
+  const store = cappedStore(true),
+    doc = new Y.Doc(),
+    source = new Y.Doc();
+  const persistence = new RoomPersistence(
+    "abcdefgh",
+    doc,
+    store.client,
+    () => {},
+    60000,
+  );
+  try {
+    await persistence.ready;
+    source.getText("document").insert(0, "peer saved first");
+    const update = Y.encodeStateAsUpdate(source);
+    Y.applyUpdate(doc, update, "remote");
+    assert.equal(persistence.hasPendingWrites, true);
+    // Another peer appends the same broadcast while our debounce is pending.
+    store.rows.push({
+      id: "other-peer",
+      sequence: 1,
+      room: "abcdefgh",
+      state: encodeUpdate(update),
+    });
+    await persistence.pull();
+    await persistence.flush();
+    assert.equal(store.emptyAttempts, 0);
+    assert.equal(persistence.hasPendingWrites, false);
+    assert.equal(store.rows.length, 1);
+  } finally {
+    await persistence.destroy();
+    doc.destroy();
+    source.destroy();
   }
 });
