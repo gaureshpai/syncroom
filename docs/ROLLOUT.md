@@ -121,7 +121,7 @@ In Vercel, verify these variables for **both Preview and Production**, using the
 | `RESEND_API_KEY` | Server-only; required for email invitations |
 | `RESEND_FROM_EMAIL` | Verified Resend sender, e.g. `Syncroom <invites@your-verified-domain.com>` |
 
-Public keys are not service-role credentials. Never add a `NEXT_PUBLIC_` prefix to the service-role or Resend key. Verify the sender domain in Resend and send a staging invitation to an authorized test mailbox. Without all invitation variables, `/api/invites/email` intentionally returns 503. An ambiguous provider timeout retains the invitation; check receipt before manually retrying to avoid duplicate messages.
+Public keys are not service-role credentials. Never add a `NEXT_PUBLIC_` prefix to the service-role or Resend key. Verify the sender domain in Resend and send a staging invitation to an authorized test mailbox. Without all invitation variables, `/api/invites/email` intentionally returns 503. An ambiguous provider timeout retains the invitation; check receipt before manually retrying to avoid duplicate messages. Deterministically rejected delivery or failed link generation expires the invitation while retaining its row, so failed attempts still count toward the 20/minute and 100/hour limits. Do not delete those rows to unblock retries. This uses the existing migration 004 schema and requires no additional migration.
 
 Public environment values are embedded in the frontend build; redeploy after changing them. Verify Vercel uses the repository root, Node 24 and the pinned pnpm lockfile. Do not edit production configuration as part of this runbook automatically.
 

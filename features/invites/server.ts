@@ -85,7 +85,7 @@ export function createInviteHandler(deps: Dependencies) {
   return async (request: Request) => {
     let reserved: string | null = null;
     let sent = false;
-    let safeToDelete = true;
+    let safeToInvalidate = true;
     try {
       const token = request.headers
         .get("authorization")
@@ -124,7 +124,7 @@ export function createInviteHandler(deps: Dependencies) {
         });
       if (linkError || !linkData.properties?.action_link)
         throw new HttpError("Could not generate sign in link", 502);
-      safeToDelete = false;
+      safeToInvalidate = false;
       const response = await deps
         .fetch("https://api.resend.com/emails", {
           method: "POST",
@@ -147,7 +147,7 @@ export function createInviteHandler(deps: Dependencies) {
           );
         });
       if (!response.ok) {
-        safeToDelete = true;
+        safeToInvalidate = true;
         throw new HttpError(
           "Email delivery failed. Please try again later.",
           502,
@@ -178,13 +178,16 @@ export function createInviteHandler(deps: Dependencies) {
             502,
           );
     } finally {
-      if (reserved && !sent && safeToDelete) {
-        // Never let cleanup exceptions expose provider diagnostics or turn a
-        // controlled response into an unhandled rejection.
+      if (reserved && !sent && safeToInvalidate) {
+        // Keep failed attempts in the rate-limit ledger while invalidating the
+        // undelivered token. Never expose cleanup/provider diagnostics.
         try {
-          await deps.admin.from("room_invites").delete().eq("id", reserved);
+          await deps.admin
+            .from("room_invites")
+            .update({ expires_at: new Date(0).toISOString() })
+            .eq("id", reserved);
         } catch {
-          /* Expiration also bounds abandoned invitations. */
+          /* Retain the attempt even when invalidation is unavailable. */
         }
       }
     }
