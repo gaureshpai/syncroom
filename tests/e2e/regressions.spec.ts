@@ -14,6 +14,39 @@ async function joinRoom(page: Page, id: string, password: string) {
   await expect(page.getByLabel("Document content")).toBeEnabled();
 }
 
+test("saved indicator survives an unchanged scheduled persistence poll", async ({
+  page,
+}) => {
+  const db = backend();
+  await db.attach(page);
+  await signIn(page, "alice@example.com");
+  await createRoom(page);
+  await page.getByLabel("Document content").fill("Durably saved, unchanged");
+  await expect(
+    page.getByText("Saved in Supabase", { exact: true }),
+  ).toBeVisible();
+  const writes = db.failures.startedWrites;
+  const poll = await page.waitForResponse(
+    (response) => new URL(response.url()).pathname === "/rest/v1/yjs_updates",
+    { timeout: 15000 },
+  );
+  await poll.finished();
+  // Let the response body and React state update render before checking the badge.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+  await expect(
+    page.getByText("Saved in Supabase", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Document content")).toHaveValue(
+    "Durably saved, unchanged",
+  );
+  expect(db.failures.startedWrites).toBe(writes);
+});
+
 test("password recovery completes once and a reload returns to the lobby", async ({
   page,
 }) => {

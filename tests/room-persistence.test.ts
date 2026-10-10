@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import * as Y from "yjs";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import * as Y from "yjs";
 import {
   decodeUpdate,
   encodeUpdate,
@@ -140,6 +140,43 @@ test("failed writes remain retryable and only acknowledgements mark saved", asyn
     const count = states.length;
     doc.getText("document").insert(0, "late");
     assert.equal(states.length, count);
+  } finally {
+    await persistence.destroy();
+    doc.destroy();
+  }
+});
+
+test("healthy polls retain acknowledged saves and recover read errors", async () => {
+  const store = memoryStore();
+  const doc = new Y.Doc();
+  const states: string[] = [];
+  const persistence = new RoomPersistence(
+    "abcdefgh",
+    doc,
+    store.client,
+    (state) => states.push(state),
+    60000,
+  );
+  try {
+    await persistence.ready;
+    assert.equal(states.at(-1), "ready");
+    doc.getText("document").insert(0, "acknowledged");
+    await persistence.flush();
+    assert.equal(states.at(-1), "saved");
+    await persistence.pull();
+    assert.equal(states.at(-1), "saved");
+    assert.equal(store.rows.length, 1);
+    store.setReadFail(true);
+    await persistence.pull();
+    assert.equal(states.at(-1), "error");
+    store.setReadFail(false);
+    await persistence.pull();
+    assert.equal(states.at(-1), "saved");
+    doc.getText("document").insert(12, " pending");
+    await persistence.pull();
+    assert.equal(states.at(-1), "saving");
+    await persistence.flush();
+    assert.equal(states.at(-1), "saved");
   } finally {
     await persistence.destroy();
     doc.destroy();

@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import { healthReport } from "../lib/health";
 
@@ -15,6 +17,7 @@ test("public auth readiness does not claim to verify database or Realtime", asyn
     async (input, init) => {
       assert.equal(String(input), "https://backend.example/auth/v1/health");
       assert.equal(init?.cache, "no-store");
+      assert.equal(init?.redirect, "error");
       assert.ok(init?.signal);
       return new Response("{}");
     },
@@ -23,6 +26,48 @@ test("public auth readiness does not claim to verify database or Realtime", asyn
   assert.equal(report.body.status, "configured");
   assert.equal(report.body.persistence, "unverified");
   assert.equal(report.body.transport, "unverified");
+});
+
+test("health probes reject cross-origin redirects without forwarding service credentials", async () => {
+  let destinationRequests = 0;
+  const destination = createServer((_request, response) => {
+    destinationRequests++;
+    response.end("[]");
+  });
+  const listen = (server: Server) =>
+    new Promise<string>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", () => {
+        resolve(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+      });
+    });
+  const close = (server: Server) =>
+    new Promise<void>((resolve, reject) => {
+      server.close((error) => (error ? reject(error) : resolve()));
+    });
+  const destinationUrl = await listen(destination);
+  let sourceRequests = 0;
+  const source = createServer((request, response) => {
+    sourceRequests++;
+    assert.equal(request.headers.apikey, "test-service-secret");
+    response.writeHead(302, { Location: destinationUrl });
+    response.end();
+  });
+  try {
+    const sourceUrl = await listen(source);
+    const report = await healthReport({
+      url: sourceUrl,
+      publicKey: "test-public",
+      serviceKey: "test-service-secret",
+    });
+    assert.equal(report.status, 503);
+    assert.equal(report.body.persistence, "unavailable");
+    assert.ok(sourceRequests > 0);
+    assert.equal(destinationRequests, 0);
+    assert.doesNotMatch(JSON.stringify(report), /test-service-secret/);
+  } finally {
+    await Promise.all([close(source), close(destination)]);
+  }
 });
 test("server readiness checks both room and delta schemas without leaking credentials", async () => {
   const urls: string[] = [];

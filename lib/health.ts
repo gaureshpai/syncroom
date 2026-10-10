@@ -26,6 +26,7 @@ export async function healthReport(
         fetcher(new URL(path, root), {
           headers: { apikey: key, Authorization: `Bearer ${key}` },
           cache: "no-store",
+          redirect: "error",
           signal: AbortSignal.timeout(5000),
         }),
       ),
