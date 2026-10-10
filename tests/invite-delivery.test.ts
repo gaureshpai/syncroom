@@ -5,7 +5,12 @@ import { createInviteHandler } from "../features/invites/server";
 import { database, identity, owner } from "./database";
 
 function handler(
-  options: { fail?: boolean; rate?: boolean; audit?: boolean } = {},
+  options: {
+    ambiguous?: boolean;
+    fail?: boolean;
+    rate?: boolean;
+    audit?: boolean;
+  } = {},
 ) {
   const deleted: string[] = [],
     requests: { html: string; redirect: string }[] = [];
@@ -59,6 +64,8 @@ function handler(
       fetch: (async (_url: unknown, init: RequestInit) => {
         const body = JSON.parse(init.body as string);
         requests.push({ html: body.html, redirect });
+        if (options.ambiguous)
+          throw new Error("response lost after acceptance");
         return new Response(
           options.fail ? "sensitive upstream diagnostics" : "{}",
           { status: options.fail ? 500 : 200 },
@@ -143,4 +150,18 @@ test("database serializes per-user invitation limits", async () => {
   } finally {
     await db.close();
   }
+});
+
+test("ambiguous email delivery retains the invite and discourages duplicate retries", async () => {
+  const h = handler({ ambiguous: true });
+  const response = await h.post(
+    request({ roomId: "abcdefgh", email: "a@example.com" }),
+  );
+  assert.equal(response.status, 502);
+  assert.deepEqual(h.deleted, []);
+  assert.equal(h.requests.length, 1);
+  assert.match(
+    (await response.json()).error,
+    /unknown.*remains valid.*before retrying/,
+  );
 });

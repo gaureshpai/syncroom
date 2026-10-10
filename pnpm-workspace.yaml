@@ -1,2 +1,6 @@
+packages:
+  - sync-server
 allowBuilds:
+  classic-level: true
   esbuild: true
+  leveldown: true

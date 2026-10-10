@@ -9,6 +9,7 @@ export type RoomConnection = {
   text: Y.Text;
   metadata: Y.Map<string>;
   provider: SupabaseProvider;
+  flush: () => Promise<boolean>;
   disconnect: () => Promise<void>;
 };
 
@@ -96,6 +97,10 @@ export function connectToRoom(
     text,
     metadata,
     provider,
+    flush: async () => {
+      await persistence.flush();
+      return !persistence.hasPendingWrites;
+    },
     disconnect: async () => {
       if (disposed) return;
       disposed = true;
@@ -123,6 +128,10 @@ export function replaceRoomText(
     current[start] === value[start]
   )
     start += 1;
+  // Yjs encodes UTF-16 strings. Keep a surrogate pair in the same edit so
+  // encoding an update cannot turn half of an emoji into a replacement glyph.
+  if (start > 0 && /[\uDC00-\uDFFF]/.test(current[start] ?? value[start] ?? ""))
+    start -= 1;
   let currentEnd = current.length;
   let valueEnd = value.length;
   while (
@@ -132,6 +141,13 @@ export function replaceRoomText(
   ) {
     currentEnd -= 1;
     valueEnd -= 1;
+  }
+  if (
+    currentEnd < current.length &&
+    /[\uDC00-\uDFFF]/.test(current[currentEnd])
+  ) {
+    currentEnd += 1;
+    valueEnd += 1;
   }
   room.doc.transact(() => {
     if (currentEnd > start) room.text.delete(start, currentEnd - start);

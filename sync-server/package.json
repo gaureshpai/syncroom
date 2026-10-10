@@ -7,6 +7,7 @@
   },
   "dependencies": {
     "@y/websocket-server": "0.1.0",
-    "y-leveldb": "0.2.0"
+    "y-leveldb": "0.2.0",
+    "ws": "8.20.1"
   }
 }
