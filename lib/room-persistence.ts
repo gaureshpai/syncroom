@@ -27,6 +27,8 @@ export class RoomPersistence {
   private cursor = 0;
   private stopped = false;
   private loaded = false;
+  private writeFailed = false;
+  private acknowledged = false;
   private retry: { id: string; state: string } | undefined;
   readonly ready: Promise<void>;
 
@@ -70,7 +72,8 @@ export class RoomPersistence {
         .maybeSingle();
       if (error) throw error;
       if (this.stopped) return;
-      if (data?.state) Y.applyUpdate(this.doc, decodeUpdate(data.state), this);
+      if (data?.state)
+        Y.applyUpdate(this.doc, decodeUpdate(data.state), "remote");
       await this.readUpdates();
       if (this.stopped) return;
       this.loaded = true;
@@ -93,7 +96,7 @@ export class RoomPersistence {
       for (const row of data ?? []) {
         if (!Number.isSafeInteger(row.sequence) || row.sequence <= this.cursor)
           throw new Error("Invalid update sequence");
-        Y.applyUpdate(this.doc, decodeUpdate(row.state), this);
+        Y.applyUpdate(this.doc, decodeUpdate(row.state), "remote");
         this.cursor = row.sequence;
       }
       if ((data?.length ?? 0) < 500) return;
@@ -104,11 +107,21 @@ export class RoomPersistence {
     if (this.pulling) return this.pulling;
     this.pulling = (async () => {
       if (!this.loaded) {
-        await this.load();
+        await this.ready;
+        if (!this.loaded && !this.stopped) await this.load();
         return;
       }
       try {
         await this.readUpdates();
+        this.emit(
+          this.writeFailed
+            ? "error"
+            : this.hasPendingWrites
+              ? "saving"
+              : this.acknowledged
+                ? "saved"
+                : "ready",
+        );
       } catch {
         this.emit("error");
       }
@@ -119,6 +132,10 @@ export class RoomPersistence {
       this.pulling = undefined;
     }
   }
+  get hasPendingWrites() {
+    return Boolean(this.pending.length || this.retry || this.writing);
+  }
+
   async flush(): Promise<void> {
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
@@ -145,8 +162,11 @@ export class RoomPersistence {
         // An ambiguous network success can be retried with the same UUID.
         if (error && error.code !== "23505") throw error;
         this.retry = undefined;
+        this.writeFailed = false;
+        this.acknowledged = true;
         this.emit(this.pending.length ? "saving" : "saved");
       } catch {
+        this.writeFailed = true;
         this.emit("error");
         if (!this.stopped) this.schedule();
       }

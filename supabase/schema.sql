@@ -42,6 +42,9 @@ create table if not exists public.room_invites (
   created_at timestamptz not null default now()
 );
 
+create index if not exists room_invites_sender_created_idx
+  on public.room_invites (invited_by, created_at desc);
+
 create index if not exists room_changelog_room_created_idx
   on public.room_changelog (room_id, created_at desc);
 
@@ -275,6 +278,7 @@ as $$
 declare
   raw_token text := encode(gen_random_bytes(24), 'hex');
   invite_email text := lower(trim(p_email));
+  invite_id uuid := gen_random_uuid();
 begin
   if not public.is_room_member(p_room_id) then
     raise exception 'You are not a member of this room';
@@ -282,11 +286,16 @@ begin
   if invite_email is null or length(invite_email) > 254 or invite_email !~ '^[^@[:space:]]+@[^@[:space:]]+[.][^@[:space:]]+$' then
     raise exception 'Enter a valid email address';
   end if;
-  insert into public.room_invites (room_id, email, token_hash, invited_by)
-  values (p_room_id, invite_email, encode(digest(raw_token, 'sha256'), 'hex'), auth.uid());
-  insert into public.room_changelog (room_id, user_id, action, details)
-  values (p_room_id, auth.uid(), 'invite_sent', jsonb_build_object('email', invite_email));
-  return jsonb_build_object('room_id', p_room_id, 'email', invite_email, 'token', raw_token);
+  perform pg_advisory_xact_lock(hashtext('syncroom-invite:' || auth.uid()::text));
+  if (select count(*) from public.room_invites where invited_by = auth.uid()
+      and created_at > now() - interval '1 minute') >= 20
+    or (select count(*) from public.room_invites where invited_by = auth.uid()
+      and created_at > now() - interval '1 hour') >= 100 then
+    raise exception 'Too many invitations' using errcode = 'P4290';
+  end if;
+  insert into public.room_invites (id, room_id, email, token_hash, invited_by)
+  values (invite_id, p_room_id, invite_email, encode(digest(raw_token, 'sha256'), 'hex'), auth.uid());
+  return jsonb_build_object('id', invite_id, 'room_id', p_room_id, 'email', invite_email, 'token', raw_token);
 end;
 $$;
 
@@ -385,5 +394,10 @@ end;
 $$;
 revoke all on function public.append_room_update(uuid, text, text) from public;
 grant execute on function public.append_room_update(uuid, text, text) to authenticated;
+
+alter table public.yjs_updates alter column user_id drop not null;
+alter table public.yjs_updates drop constraint if exists yjs_updates_user_id_fkey;
+alter table public.yjs_updates add constraint yjs_updates_user_id_fkey
+  foreign key (user_id) references auth.users(id) on delete set null;
 
 notify pgrst, 'reload schema';

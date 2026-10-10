@@ -2,8 +2,15 @@ name: Syncroom checks
 
 on:
   push:
-    branches: [main]
+    branches: [master]
   pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: syncroom-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   verify:
@@ -14,21 +21,48 @@ jobs:
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 10
+          version: 11.25.0
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
-      - name: Install dependencies
-        run: pnpm install
+      - name: Install reproducible workspace dependencies
+        run: pnpm install --frozen-lockfile
       - name: Type check
         run: pnpm check
       - name: Lint
         run: pnpm lint
       - name: Format check
         run: pnpm format:check
-      - name: Smoke test
+      - name: Unit and PostgreSQL integration regressions
         run: pnpm test
       - name: Production build
         run: pnpm build
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.25.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Install browser
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Browser regressions against production build
+        run: pnpm test:e2e
+      - name: Preserve browser diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-regressions
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
