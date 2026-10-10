@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
 import type { SupabaseClient, User } from "@supabase/supabase-js";
-import { consumeAuthCallback } from "./session";
+import { useEffect, useState } from "react";
 import { errorMessage } from "../rooms/api";
+import { consumeAuthCallback } from "./session";
 
 export function useAuthSession(client: SupabaseClient | null) {
   const [user, setUser] = useState<User | null>(null);
@@ -19,6 +19,12 @@ export function useAuthSession(client: SupabaseClient | null) {
       if (cancelled) return;
       revision += 1;
       setUser(session?.user ?? null);
+      // A valid later auth event supersedes an earlier callback failure.
+      if (
+        session?.user &&
+        (event === "SIGNED_IN" || event === "PASSWORD_RECOVERY")
+      )
+        setError("");
       if (event === "PASSWORD_RECOVERY") setRecovering(true);
       if (!session) setRecovering(false);
     });
