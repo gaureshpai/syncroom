@@ -360,6 +360,10 @@ test("footer reports durability only after acknowledgement through debounce, fai
   await db.attach(page);
   await signIn(page);
   await createRoom(page);
+  await page.getByLabel("Document content").fill("Acknowledged baseline");
+  await expect(
+    page.getByText("Saved in Supabase", { exact: true }),
+  ).toBeVisible();
   await expect(
     page.getByText("Yjs state persisted", { exact: false }),
   ).toBeVisible();
