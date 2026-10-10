@@ -49,8 +49,10 @@ export function Workspace({
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteStatus, setInviteStatus] = useState("");
   const [inviteBusy, setInviteBusy] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const renameVersion = useRef(0);
   const renameQueue = useRef<Promise<void>>(Promise.resolve());
+  const renameFailure = useRef("");
   const editVersion = useRef(0);
   const editTimer = useRef<number | undefined>(undefined);
   const wordCount = useMemo(
@@ -96,12 +98,12 @@ export function Workspace({
   }
   function saveTitle() {
     const nextTitle = titleDraft.trim();
-    if (!roomRef.current || roomStatus !== "synced") return;
+    if (!roomRef.current || roomStatus !== "synced" || signingOut) return;
     if (nextTitle.length < 2 || nextTitle.length > 80) {
       setTitleDraft(titleRef.current);
       return;
     }
-    if (nextTitle !== titleRef.current) {
+    if (nextTitle !== titleRef.current || renameFailure.current) {
       titleRef.current = nextTitle;
       replaceRoomTitle(roomRef.current, nextTitle);
       if (supabase) {
@@ -115,12 +117,17 @@ export function Workspace({
             }),
           )
           .then(async () => {
-            if (version === renameVersion.current) reportActivity("rename", "");
+            if (version === renameVersion.current) {
+              renameFailure.current = "";
+              reportActivity("rename", "");
+            }
             await refresh();
           })
           .catch((error) => {
-            if (version === renameVersion.current)
-              reportActivity("rename", errorMessage(error));
+            if (version === renameVersion.current) {
+              renameFailure.current = errorMessage(error);
+              reportActivity("rename", renameFailure.current);
+            }
           });
       }
     }
@@ -169,21 +176,31 @@ export function Workspace({
     }
   }
   async function signOut() {
+    if (signingOut) return;
+    setSigningOut(true);
     try {
       if (roomRef.current && !(await roomRef.current.flush()))
         throw new Error(
           "Changes could not be saved. Retry before signing out.",
+        );
+      await renameQueue.current;
+      if (renameFailure.current)
+        throw new Error(
+          "Room title could not be recorded. Retry the rename before signing out.",
         );
       const result = await supabase?.auth.signOut();
       if (result?.error) throw result.error;
       onLeave();
     } catch (error) {
       reportActivity("signout", errorMessage(error));
+    } finally {
+      setSigningOut(false);
     }
   }
   function formatSelection(marker: string) {
     const textarea = editorRef.current;
-    if (!textarea || !roomRef.current || roomStatus !== "synced") return;
+    if (!textarea || !roomRef.current || roomStatus !== "synced" || signingOut)
+      return;
     const start = textarea.selectionStart;
     const end = textarea.selectionEnd;
     const selected = content.slice(start, end) || "text";
@@ -215,6 +232,7 @@ export function Workspace({
             className="avatar avatar-you"
             onClick={signOut}
             aria-label="Sign out"
+            disabled={signingOut}
           >
             {initials(user.email ?? "you")}
           </button>
@@ -319,7 +337,7 @@ export function Workspace({
                 <input
                   className="document-title"
                   aria-label="Project name"
-                  disabled={roomStatus !== "synced"}
+                  disabled={roomStatus !== "synced" || signingOut}
                   value={titleDraft}
                   maxLength={80}
                   onChange={(event) => setTitleDraft(event.target.value)}
@@ -340,7 +358,7 @@ export function Workspace({
                   ref={editorRef}
                   aria-label="Document content"
                   value={content}
-                  disabled={roomStatus !== "synced"}
+                  disabled={roomStatus !== "synced" || signingOut}
                   placeholder="Write the first line in this shared document."
                   onChange={(event) => {
                     setContent(event.target.value);
@@ -460,7 +478,7 @@ export function Workspace({
       </div>
       <footer className="footer">
         <span>Authenticated room · Yjs CRDT · Supabase Realtime</span>
-        <button className="footer-link" onClick={signOut}>
+        <button className="footer-link" onClick={signOut} disabled={signingOut}>
           Sign out
         </button>
       </footer>

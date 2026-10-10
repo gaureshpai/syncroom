@@ -125,6 +125,10 @@ test("a successful rename clears the previous failed rename alert", async ({
   await expect(page.locator("p[role=alert]")).toContainText(
     "Rename temporarily unavailable",
   );
+  await title.focus();
+  await title.blur();
+  await expect(page.locator("p[role=alert]")).toHaveCount(0);
+  expect([...db.rooms.values()][0].title).toBe("First rename");
   await title.fill("Second rename");
   await title.blur();
   await expect(page.locator("p[role=alert]")).toHaveCount(0);
@@ -255,4 +259,44 @@ test("a late rename success cannot clear a failed-save signout alert", async ({
   await snapshot;
   await expect(alert).toContainText("Changes could not be saved");
   expect(db.failures.logoutRequests).toBe(0);
+});
+
+test("signout drains queued rename writes before clearing authentication", async ({
+  page,
+}) => {
+  const db = backend();
+  await db.attach(page);
+  await signIn(page);
+  await page.getByLabel("Room name").fill("Notes");
+  await page.getByRole("button", { name: "Create private room" }).click();
+  await expect(
+    page.getByText("Saved in Supabase", { exact: true }),
+  ).toBeVisible();
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  db.failures.delayRename = () => gate;
+  const title = page.getByLabel("Project name");
+  await title.fill("First title");
+  await title.blur();
+  await expect.poll(() => db.failures.startedRenames).toBe(1);
+  db.failures.delayRename = undefined;
+  await title.fill("Latest title");
+  await title.blur();
+  await page.getByLabel("Sign out", { exact: true }).click();
+  await expect(title).toBeDisabled();
+  await expect(page.getByLabel("Document content")).toBeDisabled();
+  await expect(
+    page.getByText("Saved in Supabase", { exact: true }),
+  ).toBeVisible();
+  expect(db.failures.startedRenames).toBe(1);
+  expect(db.failures.logoutRequests).toBe(0);
+  release();
+  await expect(
+    page.getByRole("button", { name: "Sign in", exact: true }),
+  ).toBeVisible();
+  expect(db.failures.startedRenames).toBe(2);
+  expect(db.failures.logoutRequests).toBe(1);
+  expect([...db.rooms.values()][0].title).toBe("Latest title");
 });
