@@ -239,7 +239,7 @@ test("a late rename success cannot clear a failed-save signout alert", async ({
   await page.getByLabel("Project name").blur();
   await expect.poll(() => db.failures.startedRenames).toBe(1);
   db.failures.writes = 100;
-  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await page.getByLabel("Sign out", { exact: true }).click();
   const alert = page.locator("p[role=alert]");
   await expect(alert).toContainText("Changes could not be saved");
   const response = page.waitForResponse(
