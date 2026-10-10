@@ -380,7 +380,7 @@ export function Workspace({
                 </span>
                 <span className="footer-spacer" />
                 <span>
-                  {roomStatus === "synced" ? (
+                  {roomStatus === "synced" && saved ? (
                     <>
                       <span className="green-check">✓</span> Yjs state persisted
                     </>

@@ -29,6 +29,8 @@ export class RoomPersistence {
   private loaded = false;
   private writeFailed = false;
   private acknowledged = false;
+  private replayingDurable = false;
+  private durableDoc = new Y.Doc();
   private retry: { id: string; state: string } | undefined;
   readonly ready: Promise<void>;
 
@@ -50,7 +52,9 @@ export class RoomPersistence {
     if (!this.stopped) this.onState(state);
   }
   private onUpdate = (update: Uint8Array, origin: unknown) => {
-    if (this.stopped || origin === this || origin === "remote") return;
+    if (this.stopped || origin === this || this.replayingDurable) return;
+    // A broadcast is not a durable acknowledgement. Persist received deltas
+    // alongside local edits so their CRDT dependencies survive sender loss.
     this.pending.push(update);
     this.emit("saving");
     this.schedule();
@@ -60,6 +64,16 @@ export class RoomPersistence {
     this.timer = setTimeout(() => {
       void this.flush();
     }, this.delay);
+  }
+  private applyDurable(update: Uint8Array) {
+    Y.applyUpdate(this.durableDoc, update);
+    this.replayingDurable = true;
+    try {
+      // Preserve the provider origin so database replay is not rebroadcast.
+      Y.applyUpdate(this.doc, update, "remote");
+    } finally {
+      this.replayingDurable = false;
+    }
   }
   private async load() {
     this.emit("loading");
@@ -72,8 +86,7 @@ export class RoomPersistence {
         .maybeSingle();
       if (error) throw error;
       if (this.stopped) return;
-      if (data?.state)
-        Y.applyUpdate(this.doc, decodeUpdate(data.state), "remote");
+      if (data?.state) this.applyDurable(decodeUpdate(data.state));
       await this.readUpdates();
       if (this.stopped) return;
       this.loaded = true;
@@ -96,7 +109,7 @@ export class RoomPersistence {
       for (const row of data ?? []) {
         if (!Number.isSafeInteger(row.sequence) || row.sequence <= this.cursor)
           throw new Error("Invalid update sequence");
-        Y.applyUpdate(this.doc, decodeUpdate(row.state), "remote");
+        this.applyDurable(decodeUpdate(row.state));
         this.cursor = row.sequence;
       }
       if ((data?.length ?? 0) < 500) return;
@@ -149,7 +162,15 @@ export class RoomPersistence {
     if (!this.retry && !this.pending.length) return;
     const batch = this.retry ?? {
       id: crypto.randomUUID(),
-      state: encodeUpdate(Y.mergeUpdates(this.pending.splice(0))),
+      // Broadcast structs can integrate only when a later database replay supplies
+      // their predecessors. Compare with known durable structs rather than
+      // trusting update-event origins to identify every unsaved dependency.
+      state: encodeUpdate(
+        Y.mergeUpdates([
+          ...this.pending.splice(0),
+          Y.encodeStateAsUpdate(this.doc, Y.encodeStateVector(this.durableDoc)),
+        ]),
+      ),
     };
     this.retry = batch;
     this.writing = (async () => {
@@ -161,6 +182,7 @@ export class RoomPersistence {
         });
         // An ambiguous network success can be retried with the same UUID.
         if (error && error.code !== "23505") throw error;
+        Y.applyUpdate(this.durableDoc, decodeUpdate(batch.state));
         this.retry = undefined;
         this.writeFailed = false;
         this.acknowledged = true;
@@ -185,5 +207,6 @@ export class RoomPersistence {
     if (this.poll) clearInterval(this.poll);
     if (this.timer) clearTimeout(this.timer);
     await this.flush();
+    this.durableDoc.destroy();
   }
 }
