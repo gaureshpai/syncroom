@@ -944,3 +944,65 @@ test("a pending broadcast acknowledged by another peer before flush needs no emp
     source.destroy();
   }
 });
+
+test("oversized unresolved broadcast persists bounded client suffixes before predecessors arrive", async () => {
+  const store = cappedStore(true),
+    doc = new Y.Doc(),
+    reloaded = new Y.Doc();
+  const senders = Array.from({ length: 9 }, () => new Y.Doc());
+  const persistence = new RoomPersistence(
+    "abcdefgh",
+    doc,
+    store.client,
+    () => {},
+    60000,
+  );
+  try {
+    await persistence.ready;
+    const predecessors: Uint8Array[] = [],
+      suffixes: Uint8Array[] = [];
+    for (let i = 0; i < senders.length; i++) {
+      const sender = senders[i];
+      sender.getText("document").insert(0, `seed${i}:`);
+      predecessors.push(Y.encodeStateAsUpdate(sender));
+      const vector = Y.encodeStateVector(sender);
+      sender
+        .getText("document")
+        .insert(
+          sender.getText("document").length,
+          String(i).repeat(250 * 1024),
+        );
+      suffixes.push(Y.encodeStateAsUpdate(sender, vector));
+    }
+    const aggregate = Y.mergeUpdates(suffixes);
+    assert.ok(encodeUpdate(aggregate).length > 2 * 1024 * 1024);
+    Y.applyUpdate(doc, aggregate, "remote");
+    assert.equal(doc.getText("document").toString(), "");
+    await persistence.flush();
+    assert.equal(persistence.hasPendingWrites, false);
+    assert.ok(
+      store.rows.length >= 2,
+      "unresolved but received structs must be durably appended",
+    );
+    assert.ok(store.attemptedSizes.every((size) => size <= 2 * 1024 * 1024));
+    for (const predecessor of predecessors)
+      Y.applyUpdate(doc, predecessor, "remote");
+    const expected = doc.getText("document").toString();
+    assert.ok(expected.length > 2 * 1024 * 1024);
+    await persistence.flush();
+    assert.equal(persistence.hasPendingWrites, false);
+    for (const row of store.rows)
+      Y.applyUpdate(reloaded, decodeUpdate(row.state));
+    assert.equal(reloaded.getText("document").toString(), expected);
+    const count = store.rows.length;
+    await persistence.pull();
+    await persistence.flush();
+    assert.equal(store.rows.length, count);
+    assert.equal(store.emptyAttempts, 0);
+  } finally {
+    await persistence.destroy();
+    doc.destroy();
+    reloaded.destroy();
+    for (const sender of senders) sender.destroy();
+  }
+});

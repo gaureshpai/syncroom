@@ -49,6 +49,7 @@ export class RoomPersistence {
     private delay = 1000,
   ) {
     doc.on("update", this.onUpdate);
+    doc.on("afterTransaction", this.onAfterTransaction);
     this.ready = this.load();
     this.poll = setInterval(() => {
       void this.pull();
@@ -63,6 +64,33 @@ export class RoomPersistence {
     // A broadcast is not a durable acknowledgement. Persist received deltas
     // alongside local edits so their CRDT dependencies survive sender loss.
     this.pending.push(update);
+    this.dirty = true;
+    this.emit("saving");
+    this.schedule();
+  };
+  private onAfterTransaction = (transaction: Y.Transaction) => {
+    if (
+      this.stopped ||
+      transaction.origin === this ||
+      this.replayingDurable ||
+      transaction.deleteSet.clients.size ||
+      transaction.afterState.size !== transaction.beforeState.size ||
+      [...transaction.afterState].some(
+        ([client, clock]) => clock !== transaction.beforeState.get(client),
+      )
+    )
+      return;
+    // An unresolved broadcast fires afterTransaction but no update event.
+    // Preserve its pending structs even before their missing prefix arrives.
+    const encoded = Y.encodeStateAsUpdate(this.doc);
+    if (
+      !Y.decodeUpdate(encoded).structs.some(
+        (struct) =>
+          struct.id.clock + struct.length >
+          (transaction.afterState.get(struct.id.client) ?? 0),
+      )
+    )
+      return;
     this.dirty = true;
     this.emit("saving");
     this.schedule();
@@ -159,7 +187,7 @@ export class RoomPersistence {
     );
   }
 
-  private nextBatch() {
+  private nextBatch(): { id: string; state: string } | undefined {
     // Include acknowledged structs that still await CRDT dependencies. They
     // are already stored even if the mirror cannot integrate them yet.
     const durableVector = Y.encodeStateVectorFromUpdate(
@@ -168,7 +196,7 @@ export class RoomPersistence {
     const update = Y.diffUpdate(
       Y.mergeUpdates([
         ...this.pending,
-        Y.encodeStateAsUpdate(this.doc, durableVector),
+        ...(this.dirty ? [Y.encodeStateAsUpdate(this.doc, durableVector)] : []),
       ]),
       durableVector,
     );
@@ -187,6 +215,11 @@ export class RoomPersistence {
     let count = 0;
     for (const pending of this.pending) {
       const delta = Y.diffUpdate(pending, durableVector);
+      const decoded = Y.decodeUpdate(delta);
+      if (!decoded.structs.length && !decoded.ds.clients.size) {
+        count++;
+        continue;
+      }
       const candidate = selected ? Y.mergeUpdates([selected, delta]) : delta;
       if (!fitsAppend(candidate)) break;
       selected = candidate;
@@ -196,22 +229,34 @@ export class RoomPersistence {
       this.pending.splice(0, count);
       return { id: crypto.randomUUID(), state: encodeUpdate(selected) };
     }
-    // A provider may deliver many clients in one aggregate update. Partition
-    // integrated structs by client using the public state-vector API.
-    const known = Y.decodeStateVector(durableVector);
-    const current = Y.decodeStateVector(Y.encodeStateVector(this.doc));
-    for (const [client, clock] of current) {
-      if (clock <= (known.get(client) ?? 0)) continue;
-      const target = new Map(current);
-      target.set(client, known.get(client) ?? 0);
-      const candidate = Y.encodeStateAsUpdate(
-        this.doc,
-        Y.encodeStateVector(target),
+    // Capture all raw client partitions, including structs with missing
+    // prefixes that cannot appear in the integrated document state vector.
+    const current = new Map<number, number>();
+    for (const struct of Y.decodeUpdate(update).structs)
+      current.set(
+        struct.id.client,
+        Math.max(
+          current.get(struct.id.client) ?? 0,
+          struct.id.clock + struct.length,
+        ),
       );
-      if (fitsAppend(candidate))
-        return { id: crypto.randomUUID(), state: encodeUpdate(candidate) };
+    const partitions: Uint8Array[] = [];
+    for (const client of current.keys()) {
+      const target = new Map(current);
+      target.set(client, 0);
+      const candidate = Y.diffUpdate(update, Y.encodeStateVector(target));
+      if (!fitsAppend(candidate))
+        throw new Error("A single client update exceeds the append limit");
+      partitions.push(candidate);
     }
-    throw new Error("A single client update exceeds the append limit");
+    if (!partitions.length)
+      throw new Error("A deletion set exceeds the append limit");
+    // The complete accepted state is captured in this immutable queue. Do not
+    // re-encode unresolved structs after every ack: gaps cannot be represented
+    // by a state vector. New document events make the state dirty again.
+    this.pending = partitions;
+    this.dirty = false;
+    return this.nextBatch();
   }
 
   async flush(): Promise<void> {
@@ -273,6 +318,7 @@ export class RoomPersistence {
     if (this.stopped) return;
     this.stopped = true;
     this.doc.off("update", this.onUpdate);
+    this.doc.off("afterTransaction", this.onAfterTransaction);
     if (this.poll) clearInterval(this.poll);
     if (this.timer) clearTimeout(this.timer);
     await this.flush();
