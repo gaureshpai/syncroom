@@ -2,12 +2,17 @@ services:
   - type: web
     name: syncroom-yjs
     runtime: node
-    rootDir: sync-server
-    buildCommand: npm install
-    startCommand: npm start
+    buildCommand: pnpm install --frozen-lockfile --filter syncroom-yjs-server
+    startCommand: pnpm --filter syncroom-yjs-server start
     plan: free
     envVars:
       - key: PORT
         value: 1234
       - key: YPERSISTENCE
         value: ./data
+      - key: HOST
+        value: 0.0.0.0
+      - key: SYNCROOM_WS_TOKEN
+        sync: false
+      - key: SYNCROOM_WS_ORIGINS
+        sync: false

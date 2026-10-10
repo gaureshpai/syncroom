@@ -70,3 +70,14 @@ implementation for learning or private hosting. Render free services support
 WebSockets but have ephemeral filesystems, so they do not provide durable
 LevelDB persistence. Use Supabase Realtime for the free persistent deployment
 path unless you have a host with a persistent volume.
+
+### Optional server access
+
+The server binds to 127.0.0.1 by default and refuses to start without
+`SYNCROOM_WS_TOKEN` (at least 32 random characters) and `SYNCROOM_WS_ORIGINS`
+(comma-separated exact browser origins). Connect with subprotocols
+`["syncroom", token]` to `/abcdefgh`; URL query credentials are rejected.
+Never embed the shared secret in a public frontend. This is a private-hosting
+access gate, not Supabase per-user membership. Per-room JWT authorization,
+TLS termination and a persistent volume remain deployment responsibilities.
+`/health` is liveness only. No Render settings were changed by this audit.
