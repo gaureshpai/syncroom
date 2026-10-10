@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { backend, signIn } from "./backend";
 
 async function createRoom(page: Page) {
@@ -178,7 +178,7 @@ test("mobile keyboard editing and selection formatting preserve surrounding text
     element.focus();
     element.setSelectionRange(6, 10);
   });
-  await page.getByRole("button", { name: "Bold marker" }).click();
+  await page.getByTitle("Bold marker", { exact: true }).click();
   await expect(editor).toHaveValue("alpha **beta** gamma");
   await expect(page.getByText("3 words", { exact: true })).toBeVisible();
   expect(
