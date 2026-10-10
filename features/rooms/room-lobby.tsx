@@ -10,8 +10,10 @@ import { makeCode } from "./presentation";
 export function RoomLobby({
   user,
   onRoom,
+  notice,
 }: {
   user: User;
+  notice?: string;
   onRoom: (room: Snapshot, password: string) => void;
 }) {
   const supabase = getSupabaseBrowserClient();
@@ -61,7 +63,12 @@ export function RoomLobby({
   }
 
   async function signOut() {
-    await supabase?.auth.signOut();
+    try {
+      const result = await supabase?.auth.signOut();
+      if (result?.error) throw result.error;
+    } catch (error) {
+      setError(errorMessage(error));
+    }
   }
   return (
     <main className="lobby-screen">
@@ -156,7 +163,11 @@ export function RoomLobby({
               </Button>
             </form>
           )}
-          {error && <p className="inline-error">{error}</p>}
+          {(error || notice) && (
+            <p role="alert" className="inline-error">
+              {error || notice}
+            </p>
+          )}
         </div>
       </section>
     </main>

@@ -1,13 +1,19 @@
 "use client";
-import { useEffect, useState } from "react";
-import type { AuthChangeEvent, Session, User } from "@supabase/supabase-js";
+import { useEffect, useRef, useState } from "react";
 import { getSupabaseBrowserClient } from "../../lib/supabase";
 import { LoadingScreen } from "../auth/loading-screen";
 import { AuthScreen } from "../auth/auth-screen";
 import { RoomLobby } from "./room-lobby";
 import { Workspace } from "../workspace/workspace";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { RoomApi } from "./api";
+import { useAuthSession } from "../auth/use-auth-session";
+import { RecoveryScreen } from "../auth/recovery-screen";
+import { errorMessage } from "./api";
+import {
+  QueryClient,
+  QueryClientProvider,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { acceptInvitation } from "./invitation";
 import type { Snapshot } from "./types";
 
 export function RoomApp() {
@@ -21,95 +27,76 @@ export function RoomApp() {
 
 function RoomApplication() {
   const supabase = getSupabaseBrowserClient();
-  const [user, setUser] = useState<User | null>(null);
-  const [authLoading, setAuthLoading] = useState(true);
-  const [room, setRoom] = useState<Snapshot | null>(null);
+  const {
+    user,
+    loading: authLoading,
+    error: authError,
+    recovering,
+    finishRecovery,
+  } = useAuthSession(supabase);
+  const userId = user?.id;
+  const previousUser = useRef(userId);
+  const [selection, setSelection] = useState<{
+    userId: string;
+    room: Snapshot;
+  } | null>(null);
+  const room = selection?.userId === userId ? selection?.room : null;
   const [accessPassword, setAccessPassword] = useState("");
-
+  const [inviteError, setInviteError] = useState("");
+  const queryClient = useQueryClient();
   useEffect(() => {
-    if (!supabase) {
-      setAuthLoading(false);
-      return;
+    if (previousUser.current !== userId) {
+      setSelection(null);
+      setAccessPassword("");
+      queryClient.clear();
+      previousUser.current = userId;
     }
-    let cancelled = false;
-    (async () => {
-      const params = new URLSearchParams(window.location.search);
-      const code = params.get("code");
-      if (code) {
-        await supabase.auth.exchangeCodeForSession(code);
-        params.delete("code");
-        window.history.replaceState(
-          {},
-          "",
-          `${window.location.pathname}${params.toString() ? `?${params}` : ""}`,
-        );
-      }
-      const { data } = await supabase.auth.getSession();
-      if (!cancelled) {
-        setUser(data.session?.user ?? null);
-        setAuthLoading(false);
-      }
-    })().catch(() => {
-      if (!cancelled) setAuthLoading(false);
-    });
-    const { data } = supabase.auth.onAuthStateChange(
-      (_event: AuthChangeEvent, session: Session | null) => {
-        setUser(session?.user ?? null);
-        if (!session) {
-          setRoom(null);
-          setAccessPassword("");
-        }
-      },
-    );
-    return () => {
-      cancelled = true;
-      data.subscription.unsubscribe();
-    };
-  }, [supabase]);
+  }, [userId, queryClient]);
   useEffect(() => {
-    if (!supabase || !user || typeof window === "undefined") return;
+    if (!supabase || !userId || typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
     const token = params.get("inviteToken");
     if (!token) return;
     let cancelled = false;
     (async () => {
       try {
-        const api = new RoomApi(supabase);
-        const accepted = await api.acceptInvite(token);
-        const snapshot = await api.snapshot(accepted.id);
+        const snapshot = await acceptInvitation(supabase, userId, token);
         if (!cancelled) {
-          setRoom(snapshot);
+          setSelection({ userId, room: snapshot });
           window.history.replaceState({}, "", "/");
         }
-      } catch {
-        /* Invitation errors are surfaced by the auth lifecycle follow-up. */
+      } catch (error) {
+        if (!cancelled) setInviteError(errorMessage(error));
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [supabase, user]);
+  }, [supabase, userId]);
 
   if (authLoading) return <LoadingScreen label="Checking your sign in" />;
   if (!supabase) return <AuthScreen unavailable />;
-  if (!user) return <AuthScreen />;
+  if (!user) return <AuthScreen callbackError={authError} />;
+  if (recovering) return <RecoveryScreen onDone={finishRecovery} />;
   if (!room)
     return (
       <RoomLobby
         user={user}
+        notice={inviteError || authError}
         onRoom={(nextRoom, password) => {
-          setRoom(nextRoom);
+          setSelection({ userId: user.id, room: nextRoom });
           setAccessPassword(password);
         }}
       />
     );
   return (
     <Workspace
+      key={room.id}
       user={user}
       room={room}
       accessPassword={accessPassword}
       onLeave={() => {
-        setRoom(null);
+        setSelection(null);
         setAccessPassword("");
       }}
     />

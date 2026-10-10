@@ -2,9 +2,19 @@
 import { useEffect, useState } from "react";
 import { getSupabaseBrowserClient } from "../../lib/supabase";
 import { Badge, Button, Card, Input, Label } from "../../components/ui";
-const authRedirectUrl = "https://syncroom-omega.vercel.app";
+import { siteUrl } from "../../lib/site-url";
+import { errorMessage } from "../rooms/api";
 
-export function AuthScreen({ unavailable = false }: { unavailable?: boolean }) {
+export function AuthScreen({
+  unavailable = false,
+  callbackError = "",
+}: {
+  unavailable?: boolean;
+  callbackError?: string;
+}) {
+  const authRedirectUrl = siteUrl(
+    typeof window === "undefined" ? undefined : window.location.origin,
+  );
   const supabase = getSupabaseBrowserClient();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -21,38 +31,45 @@ export function AuthScreen({ unavailable = false }: { unavailable?: boolean }) {
   }, [sentEmail]);
   async function submitAuth(event: React.FormEvent) {
     event.preventDefault();
-    if (!supabase || !email.includes("@") || password.length < 8) return;
+    if (!supabase || busy || !email.includes("@") || password.length < 8)
+      return;
     setBusy(true);
     setStatus("");
-    const result = await supabase.auth.signInWithPassword({
-      email: email.trim(),
-      password,
-    });
-    setBusy(false);
-    if (!result.error) {
-      setStatus("Signed in.");
-      return;
-    }
-
-    if (
-      result.error.message.toLowerCase().includes("invalid login credentials")
-    ) {
-      setBusy(true);
-      const created = await supabase.auth.signUp({
+    try {
+      const result = await supabase.auth.signInWithPassword({
         email: email.trim(),
         password,
-        options: { emailRedirectTo: authRedirectUrl },
       });
-      setBusy(false);
-      const isNewUser = (created.data.user?.identities?.length ?? 0) > 0;
-      if (!created.error && isNewUser && !created.data.session) {
-        setSentEmail(email.trim());
-        setSecondsLeft(300);
+      if (!result.error) {
+        setStatus("Signed in.");
         return;
       }
+      if (
+        result.error.message.toLowerCase().includes("invalid login credentials")
+      ) {
+        const created = await supabase.auth.signUp({
+          email: email.trim(),
+          password,
+          options: { emailRedirectTo: authRedirectUrl },
+        });
+        if (created.error) throw created.error;
+        if (created.data.session) {
+          setStatus("Signed in.");
+          return;
+        }
+        const isNewUser = (created.data.user?.identities?.length ?? 0) > 0;
+        if (isNewUser) {
+          setSentEmail(email.trim());
+          setSecondsLeft(300);
+          return;
+        }
+      }
+      setStatus(result.error.message);
+    } catch (error) {
+      setStatus(errorMessage(error));
+    } finally {
+      setBusy(false);
     }
-
-    setStatus(result.error.message);
   }
   async function resetPassword() {
     if (!supabase || !email.includes("@")) {
@@ -60,14 +77,20 @@ export function AuthScreen({ unavailable = false }: { unavailable?: boolean }) {
       return;
     }
     setBusy(true);
-    const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
-      redirectTo: authRedirectUrl,
-    });
-    setBusy(false);
-    setStatus(
-      error ? error.message : "Check your inbox for a password reset link.",
-    );
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(
+        email.trim(),
+        { redirectTo: `${authRedirectUrl}/?type=recovery` },
+      );
+      if (error) throw error;
+      setStatus("Check your inbox for a password reset link.");
+    } catch (error) {
+      setStatus(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
   }
+
   return (
     <main className="auth-screen">
       <Card className="auth-card">
@@ -78,6 +101,11 @@ export function AuthScreen({ unavailable = false }: { unavailable?: boolean }) {
           Create your account once, verify your email once, and use your
           password for future sign ins. Your identity protects room membership.
         </p>
+        {callbackError && (
+          <p role="alert" className="inline-error">
+            {callbackError}
+          </p>
+        )}
         {unavailable ? (
           <p className="inline-error">
             Supabase is not configured for this deployment. Add the public URL
