@@ -455,3 +455,132 @@ test("failed hydration can retry without duplicating the already applied sequenc
     source.destroy();
   }
 });
+
+test("acknowledged peer edits include broadcast dependencies whose sender never persisted", async () => {
+  const store = memoryStore(),
+    sender = new Y.Doc(),
+    peer = new Y.Doc(),
+    reloaded = new Y.Doc();
+  const persistence = new RoomPersistence(
+    "abcdefgh",
+    peer,
+    store.client,
+    () => {},
+    60000,
+  );
+  try {
+    await persistence.ready;
+    sender.getText("document").insert(0, "Alice");
+    // Alice broadcasts before its append succeeds, then disappears. Bob's edit
+    // references Alice's structs, so persisting Bob's delta alone is unusable.
+    Y.applyUpdate(peer, Y.encodeStateAsUpdate(sender), "remote");
+    peer.getText("document").insert(5, " and Bob");
+    await persistence.flush();
+    assert.equal(persistence.hasPendingWrites, false);
+    assert.equal(store.rows.length, 1);
+    for (const row of store.rows)
+      Y.applyUpdate(reloaded, decodeUpdate(row.state));
+    assert.equal(reloaded.getText("document").toString(), "Alice and Bob");
+    await persistence.pull();
+    assert.equal(persistence.hasPendingWrites, false);
+    await persistence.flush();
+    assert.equal(
+      store.rows.length,
+      1,
+      "durable replay must not feed back into writes",
+    );
+  } finally {
+    await persistence.destroy();
+    sender.destroy();
+    peer.destroy();
+    reloaded.destroy();
+  }
+});
+
+test("broadcast-only changes persist while durable hydration produces no extra append", async () => {
+  const store = memoryStore(),
+    sender = new Y.Doc(),
+    peer = new Y.Doc(),
+    reloaded = new Y.Doc();
+  sender.getText("document").insert(0, "Seed");
+  store.rows.push({
+    id: "seed",
+    sequence: 1,
+    room: "abcdefgh",
+    state: encodeUpdate(Y.encodeStateAsUpdate(sender)),
+  });
+  const persistence = new RoomPersistence(
+    "abcdefgh",
+    peer,
+    store.client,
+    () => {},
+    60000,
+  );
+  try {
+    await persistence.ready;
+    await persistence.flush();
+    assert.equal(store.rows.length, 1);
+    const vector = Y.encodeStateVector(sender);
+    sender.getText("document").insert(4, " from vanished peer");
+    Y.applyUpdate(peer, Y.encodeStateAsUpdate(sender, vector), "remote");
+    assert.equal(persistence.hasPendingWrites, true);
+    await persistence.flush();
+    assert.equal(store.rows.length, 2);
+    for (const row of store.rows)
+      Y.applyUpdate(reloaded, decodeUpdate(row.state));
+    assert.equal(
+      reloaded.getText("document").toString(),
+      "Seed from vanished peer",
+    );
+    await persistence.pull();
+    await persistence.flush();
+    assert.equal(store.rows.length, 2);
+  } finally {
+    await persistence.destroy();
+    sender.destroy();
+    peer.destroy();
+    reloaded.destroy();
+  }
+});
+
+test("out-of-order broadcast resolved during durable replay remains a dependency of saved edits", async () => {
+  const store = memoryStore(),
+    sender = new Y.Doc(),
+    peer = new Y.Doc(),
+    reloaded = new Y.Doc();
+  sender.getText("document").insert(0, "Seed");
+  const seed = Y.encodeStateAsUpdate(sender);
+  const vector = Y.encodeStateVector(sender);
+  sender.getText("document").insert(4, " Alice");
+  const remote = Y.encodeStateAsUpdate(sender, vector);
+  const persistence = new RoomPersistence(
+    "abcdefgh",
+    peer,
+    store.client,
+    () => {},
+    60000,
+  );
+  try {
+    await persistence.ready;
+    Y.applyUpdate(peer, remote, "remote");
+    assert.equal(peer.getText("document").toString(), "");
+    store.rows.push({
+      id: "seed",
+      sequence: 1,
+      room: "abcdefgh",
+      state: encodeUpdate(seed),
+    });
+    await persistence.pull();
+    assert.equal(peer.getText("document").toString(), "Seed Alice");
+    peer.getText("document").insert(10, " Bob");
+    await persistence.flush();
+    for (const row of store.rows)
+      Y.applyUpdate(reloaded, decodeUpdate(row.state));
+    assert.equal(reloaded.getText("document").toString(), "Seed Alice Bob");
+  } finally {
+    await persistence.destroy();
+    sender.destroy();
+    peer.destroy();
+    reloaded.destroy();
+  }
+});
