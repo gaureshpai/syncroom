@@ -168,6 +168,8 @@ by client where necessary. Saved is reported only after all accepted state is
 acknowledged, including dependency partitions.
 Stored ranges are tracked separately from contiguous state vectors, so unrelated
 edits do not reappend already durable clients with missing predecessors.
+Large deletion data is stored separately from client shards, and already stored
+deletion sets are omitted when only new struct content needs acknowledgement.
 A single client's indivisible history or a deletion set above this limit still
 requires a reviewed compaction
 procedure; no compaction tool is supplied. Such a payload is not sent repeatedly

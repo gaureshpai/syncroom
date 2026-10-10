@@ -1083,3 +1083,69 @@ test("deletion-only broadcast persists before its missing insertion arrives", as
     reloaded.destroy();
   }
 });
+
+test("near-limit deletion sets and individually bounded structs persist in separate appends", async () => {
+  const store = cappedStore(true),
+    source = new Y.Doc(),
+    doc = new Y.Doc(),
+    reloaded = new Y.Doc();
+  const persistence = new RoomPersistence(
+    "abcdefgh",
+    doc,
+    store.client,
+    () => {},
+    60000,
+  );
+  try {
+    await persistence.ready;
+    const deletionClient = 424242,
+      ranges = 240000;
+    const encoder = new Y.UpdateEncoderV1();
+    encoder.writeLen(0); // no struct clients
+    encoder.writeLen(1); // one deletion client
+    encoder.resetDsCurVal();
+    encoder.writeClient(deletionClient);
+    encoder.writeLen(ranges);
+    for (let i = 0; i < ranges; i++) {
+      encoder.writeDsClock(2 ** 31 + i * 2);
+      encoder.writeDsLen(1);
+    }
+    const deletion = encoder.toUint8Array();
+    assert.ok(encodeUpdate(deletion).length < 2 * 1024 * 1024);
+    source.getText("document").insert(0, "seed:");
+    const predecessor = Y.encodeStateAsUpdate(source);
+    const predecessorVector = Y.encodeStateVector(source);
+    source.getText("document").insert(5, "T".repeat(250 * 1024));
+    const insertion = Y.encodeStateAsUpdate(source, predecessorVector);
+    assert.ok(encodeUpdate(insertion).length < 2 * 1024 * 1024);
+    const combined = Y.mergeUpdates([deletion, insertion]);
+    assert.ok(encodeUpdate(combined).length > 2 * 1024 * 1024);
+    Y.applyUpdate(doc, combined, "remote");
+    assert.equal(doc.getText("document").toString(), "");
+    await persistence.flush();
+    assert.equal(persistence.hasPendingWrites, false);
+    assert.ok(store.rows.length >= 2);
+    assert.ok(store.attemptedSizes.every((size) => size <= 2 * 1024 * 1024));
+    Y.applyUpdate(doc, predecessor, "remote");
+    await persistence.flush();
+    assert.equal(persistence.hasPendingWrites, false);
+    for (const row of store.rows)
+      Y.applyUpdate(reloaded, decodeUpdate(row.state));
+    assert.equal(
+      reloaded.getText("document").toString(),
+      source.getText("document").toString(),
+    );
+    const durable = Y.decodeUpdate(
+      Y.mergeUpdates(store.rows.map((row) => decodeUpdate(row.state))),
+    );
+    assert.equal(durable.ds.clients.get(deletionClient)?.length, ranges);
+    const pending = Y.decodeUpdate(Y.encodeStateAsUpdate(reloaded));
+    assert.equal(pending.ds.clients.get(deletionClient)?.length, ranges);
+    assert.equal(store.emptyAttempts, 0);
+  } finally {
+    await persistence.destroy();
+    source.destroy();
+    doc.destroy();
+    reloaded.destroy();
+  }
+});

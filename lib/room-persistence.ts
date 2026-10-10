@@ -12,12 +12,44 @@ function firstMissingClock(
   stored: readonly ClockRange[],
 ) {
   let clock = start;
-  for (const range of stored) {
+  let low = 0;
+  let high = stored.length;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    const range = stored[middle];
+    if (range.clock + range.len <= start) low = middle + 1;
+    else high = middle;
+  }
+  for (let index = low; index < stored.length; index++) {
+    const range = stored[index];
     if (range.clock > clock) break;
     clock = Math.max(clock, range.clock + range.len);
     if (clock >= start + length) return;
   }
   return clock;
+}
+function withoutDeletes(update: Uint8Array) {
+  const clients = new Map<
+    number,
+    ReturnType<typeof Y.decodeUpdate>["structs"]
+  >();
+  for (const struct of Y.decodeUpdate(update).structs) {
+    const structs = clients.get(struct.id.client) ?? [];
+    structs.push(struct);
+    clients.set(struct.id.client, structs);
+  }
+  // V1 counts and clocks are varuints. Delegate struct content and references
+  // to the pinned Yjs encoder, preserving decoded clock order and Skip gaps.
+  const encoder = new Y.UpdateEncoderV1();
+  encoder.writeLen(clients.size);
+  for (const [client, structs] of clients) {
+    encoder.writeLen(structs.length);
+    encoder.writeClient(client);
+    encoder.writeLen(structs[0].id.clock);
+    for (const struct of structs) struct.write(encoder, 0);
+  }
+  encoder.writeLen(0);
+  return encoder.toUint8Array();
 }
 
 export type PersistenceState =
@@ -265,6 +297,7 @@ export class RoomPersistence {
     for (const [client, clock] of missing) filter.set(client, clock);
     const acknowledgedVector = Y.encodeStateVector(filter);
     update = Y.diffUpdate(update, acknowledgedVector);
+    if (!newDeletes) update = withoutDeletes(update);
     if (fitsAppend(update)) {
       this.pending = [];
       this.dirty = false;
@@ -306,10 +339,17 @@ export class RoomPersistence {
         ),
       );
     const partitions: Uint8Array[] = [];
+    if (newDeletes) {
+      const deletes = Y.diffUpdate(update, Y.encodeStateVector(current));
+      if (!fitsAppend(deletes))
+        throw new Error("A deletion set exceeds the append limit");
+      partitions.push(deletes);
+    }
+    const structs = withoutDeletes(update);
     for (const client of current.keys()) {
       const target = new Map(current);
       target.set(client, 0);
-      const candidate = Y.diffUpdate(update, Y.encodeStateVector(target));
+      const candidate = Y.diffUpdate(structs, Y.encodeStateVector(target));
       if (!fitsAppend(candidate))
         throw new Error("A single client update exceeds the append limit");
       partitions.push(candidate);
