@@ -174,12 +174,12 @@ export function backend() {
           failures.startedRenames++;
           if (failures.delayRename) {
             await failures.delayRename();
-            return reply(null);
+          } else if (failures.renames > 0) {
+            failures.renames--;
+            return reply({ message: "Rename temporarily unavailable" }, 400);
           }
-        }
-        if (body.p_action === "room_renamed" && failures.renames > 0) {
-          failures.renames--;
-          return reply({ message: "Rename temporarily unavailable" }, 400);
+          const room = rooms.get(body.p_room_id);
+          if (room) room.title = body.p_details.title;
         }
         return reply(null);
       }

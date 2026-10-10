@@ -130,7 +130,7 @@ test("a successful rename clears the previous failed rename alert", async ({
   await expect(page.locator("p[role=alert]")).toHaveCount(0);
 });
 
-test("late older rename success cannot erase a newer rename failure", async ({
+test("a queued rename failure remains visible after an earlier rename succeeds", async ({
   page,
 }) => {
   const db = backend();
@@ -153,7 +153,6 @@ test("late older rename success cannot erase a newer rename failure", async ({
   await title.fill("Second rename");
   await title.blur();
   const alert = page.locator("p[role=alert]");
-  await expect(alert).toContainText("Rename temporarily unavailable");
   const olderResponse = page.waitForResponse(
     (response) =>
       response.url().includes("/rpc/record_room_event") &&
@@ -166,4 +165,94 @@ test("late older rename success cannot erase a newer rename failure", async ({
   await olderResponse;
   await refreshed;
   await expect(alert).toContainText("Rename temporarily unavailable");
+});
+
+test("rapid renames are serialized and the latest title survives rejoin", async ({
+  page,
+}) => {
+  const db = backend();
+  await db.attach(page);
+  await signIn(page);
+  await page.getByLabel("Room name").fill("Notes");
+  await page.getByRole("button", { name: "Create private room" }).click();
+  await expect(page.getByLabel("Document content")).toBeEnabled();
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  db.failures.delayRename = () => gate;
+  const title = page.getByLabel("Project name");
+  await title.fill("First title");
+  await title.blur();
+  await expect.poll(() => db.failures.startedRenames).toBe(1);
+  db.failures.delayRename = undefined;
+  const first = page.waitForResponse(
+    (r) =>
+      r.url().includes("/rpc/record_room_event") &&
+      r.request().postDataJSON().p_details?.title === "First title",
+  );
+  const second = page.waitForResponse(
+    (r) =>
+      r.url().includes("/rpc/record_room_event") &&
+      r.request().postDataJSON().p_details?.title === "Latest title",
+  );
+  await title.fill("Latest title");
+  await title.blur();
+  const snapshot = page.waitForResponse((r) =>
+    r.url().includes("/rpc/get_room_snapshot"),
+  );
+  await page.getByRole("button", { name: "Refresh room data" }).click();
+  await snapshot;
+  expect(db.failures.startedRenames).toBe(1);
+  release();
+  await Promise.all([first, second]);
+  const [id, room] = [...db.rooms.entries()][0];
+  expect(room.title).toBe("Latest title");
+  await expect(
+    page.getByText("Saved in Supabase", { exact: true }),
+  ).toBeVisible();
+  await page.reload();
+  await page.getByRole("button", { name: "Join a room", exact: true }).click();
+  await page.getByLabel("Room code").fill(id);
+  await page.getByLabel("Room password").fill(room.password);
+  await page.getByRole("button", { name: "Join private room" }).click();
+  await expect(page.getByLabel("Project name")).toHaveValue("Latest title");
+});
+
+test("a late rename success cannot clear a failed-save signout alert", async ({
+  page,
+}) => {
+  const db = backend();
+  await db.attach(page);
+  await signIn(page);
+  await page.getByLabel("Room name").fill("Notes");
+  await page.getByRole("button", { name: "Create private room" }).click();
+  await expect(
+    page.getByText("Saved in Supabase", { exact: true }),
+  ).toBeVisible();
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  db.failures.delayRename = () => gate;
+  await page.getByLabel("Project name").fill("Pending rename");
+  await page.getByLabel("Project name").blur();
+  await expect.poll(() => db.failures.startedRenames).toBe(1);
+  db.failures.writes = 100;
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  const alert = page.locator("p[role=alert]");
+  await expect(alert).toContainText("Changes could not be saved");
+  const response = page.waitForResponse(
+    (r) =>
+      r.url().includes("/rpc/record_room_event") &&
+      r.request().postDataJSON().p_details?.title === "Pending rename",
+  );
+  const snapshot = page.waitForResponse((r) =>
+    r.url().includes("/rpc/get_room_snapshot"),
+  );
+  release();
+  await response;
+  await snapshot;
+  await expect(alert).toContainText("Changes could not be saved");
+  expect(db.failures.logoutRequests).toBe(0);
 });

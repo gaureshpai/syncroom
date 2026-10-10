@@ -1,16 +1,16 @@
 "use client";
-import { useEffect, useMemo, useRef, useState } from "react";
 import type { User } from "@supabase/supabase-js";
-import { getSupabaseBrowserClient } from "../../lib/supabase";
-import { replaceRoomTitle, replaceRoomText } from "../../lib/yjs-room";
-import { Badge, Button, Input, Label, Icon } from "../../components/ui";
 import { useQueryClient } from "@tanstack/react-query";
-import { RoomApi, errorMessage } from "../rooms/api";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Badge, Button, Icon, Input, Label } from "../../components/ui";
+import { getSupabaseBrowserClient } from "../../lib/supabase";
+import { replaceRoomText, replaceRoomTitle } from "../../lib/yjs-room";
+import { deliverInvites, inviteEmails } from "../invites/client";
+import { errorMessage, RoomApi } from "../rooms/api";
+import { displayName, formatTime, initials } from "../rooms/presentation";
 import { roomKey, useRoomSnapshot } from "../rooms/queries";
-import { useCollaborativeRoom } from "./use-collaborative-room";
-import { inviteEmails, deliverInvites } from "../invites/client";
 import type { Snapshot } from "../rooms/types";
-import { initials, displayName, formatTime } from "../rooms/presentation";
+import { useCollaborativeRoom } from "./use-collaborative-room";
 
 export function Workspace({
   user,
@@ -27,7 +27,10 @@ export function Workspace({
   const queryClient = useQueryClient();
   const snapshotQuery = useRoomSnapshot(user.id, initialRoom, supabase);
   const room = snapshotQuery.data;
-  const [activityError, setActivityError] = useState("");
+  const [activityErrors, setActivityErrors] = useState<
+    Partial<Record<"edit" | "rename" | "signout", string>>
+  >({});
+  const activityError = Object.values(activityErrors).filter(Boolean).join(" ");
   const {
     content,
     setContent,
@@ -47,6 +50,8 @@ export function Workspace({
   const [inviteStatus, setInviteStatus] = useState("");
   const [inviteBusy, setInviteBusy] = useState(false);
   const renameVersion = useRef(0);
+  const renameQueue = useRef<Promise<void>>(Promise.resolve());
+  const editVersion = useRef(0);
   const editTimer = useRef<number | undefined>(undefined);
   const wordCount = useMemo(
     () => (content.trim() ? content.trim().split(/\s+/).length : 0),
@@ -64,8 +69,15 @@ export function Workspace({
       queryKey: roomKey(user.id, room.id),
     });
   }
+  function reportActivity(
+    operation: "edit" | "rename" | "signout",
+    message: string,
+  ) {
+    setActivityErrors((current) => ({ ...current, [operation]: message }));
+  }
   function recordEdit(nextContent: string) {
     if (!supabase) return;
+    const version = ++editVersion.current;
     if (editTimer.current) window.clearTimeout(editTimer.current);
     editTimer.current = window.setTimeout(async () => {
       try {
@@ -74,10 +86,11 @@ export function Workspace({
             nextContent.trim() ? nextContent.trim().split(/\s+/).length : 0,
           ),
         });
-        setActivityError("");
+        if (version === editVersion.current) reportActivity("edit", "");
         await refresh();
       } catch (error) {
-        setActivityError(errorMessage(error));
+        if (version === editVersion.current)
+          reportActivity("edit", errorMessage(error));
       }
     }, 900);
   }
@@ -93,15 +106,21 @@ export function Workspace({
       replaceRoomTitle(roomRef.current, nextTitle);
       if (supabase) {
         const version = ++renameVersion.current;
-        void new RoomApi(supabase)
-          .record(room.id, "room_renamed", { title: nextTitle })
+        // Ordering the requests also orders their database writes. Callback
+        // version guards alone cannot stop an older RPC overwriting the title.
+        renameQueue.current = renameQueue.current
+          .then(() =>
+            new RoomApi(supabase).record(room.id, "room_renamed", {
+              title: nextTitle,
+            }),
+          )
           .then(async () => {
-            if (version === renameVersion.current) setActivityError("");
+            if (version === renameVersion.current) reportActivity("rename", "");
             await refresh();
           })
           .catch((error) => {
             if (version === renameVersion.current)
-              setActivityError(errorMessage(error));
+              reportActivity("rename", errorMessage(error));
           });
       }
     }
@@ -159,7 +178,7 @@ export function Workspace({
       if (result?.error) throw result.error;
       onLeave();
     } catch (error) {
-      setActivityError(errorMessage(error));
+      reportActivity("signout", errorMessage(error));
     }
   }
   function formatSelection(marker: string) {
