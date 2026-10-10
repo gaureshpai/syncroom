@@ -26,6 +26,8 @@ writers must be reloaded after migration 003.
 | [10](https://github.com/gaureshpai/syncroom/pull/10) | Editor lifecycle, Unicode edits, history retention |
 | [11](https://github.com/gaureshpai/syncroom/pull/11) | Optional server access controls and pnpm workspace |
 | [12](https://github.com/gaureshpai/syncroom/pull/12) | Reproducible CI, browser and migration regressions |
+| [13](https://github.com/gaureshpai/syncroom/pull/13) | Codex review corrections and complete lockfile |
+| [14](https://github.com/gaureshpai/syncroom/pull/14) | Latest rename ordering and browser mock corrections |
 
 ## Verified locally before PR 12
 
@@ -99,3 +101,34 @@ No scanner settings or production configuration were changed.
 Review resolution links refer to fixes in the successor PR. The earlier branch
 heads retain their original content until the stack lands; resolving a thread does
 not mean its original PR independently contains the correction.
+
+## Review loop: PR 14
+
+A subsequent pass found two new findings on PR 12 (complete lockfile, fixed in
+PR 13, and explicit CORS preflight handling) and an out-of-order rename response
+finding on PR 13. PR 14 adds explicit OPTIONS/header handling, guards rename
+success and failure by request version, and adds a deliberately delayed older
+response regression. Browser alert locators now target application paragraphs
+instead of also matching Next.js's route announcer.
+
+Actual [PR 13 Actions run 37974387115](https://github.com/gaureshpai/syncroom/actions/runs/37974387115):
+verify job passed every step, including frozen installation, 39 regressions and
+production build. Chromium installation passed in CI. Browser results: **3 passed,
+2 failed**, both at ambiguous alert locators. Vercel preview reported success.
+These are observed results, not inferred from the local environment.
+
+## Additional regression and rollout preparation
+
+The next follow-up adds three executable persistence regressions for ambiguous
+append acknowledgements, edits arriving during an active flush, and failed
+hydration retries. Local `pnpm test` now passes **42 executable tests** and twenty
+static smoke contracts. Seven new Playwright UI cases bring discovery to thirteen;
+they cover recovery reloads, pending/failed-save signout, durable fresh-browser
+hydration, mobile keyboard/formatting/layout, invitation retries and identity
+isolation. Chromium downloads still fail locally with invalid archives; the new
+browser assertions require actual CI verification before merge.
+
+See [ROLLOUT.md](ROLLOUT.md) for exact SQL order, inspection queries, configuration,
+cutover and rollback. Production promotion is gated on hosted migration readiness;
+non-production consolidation into predecessor branches keeps the final master
+release separate. Do not infer hosted authenticated success from simulated tests.

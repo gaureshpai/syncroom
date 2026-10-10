@@ -31,6 +31,7 @@ Run `pnpm dev` and open `http://localhost:3000`. The SQL setup is in
 [`supabase/schema.sql`](supabase/schema.sql).
 
 For the complete free collaboration setup, see [YJS_SETUP.md](YJS_SETUP.md).
+For an existing deployment, follow [the ordered migration and rollout runbook](docs/ROLLOUT.md) before deploying the audit changes.
 
 ## Environment variables
 
@@ -41,7 +42,7 @@ For the complete free collaboration setup, see [YJS_SETUP.md](YJS_SETUP.md).
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | No | Legacy browser-key fallback |
 | `SUPABASE_SERVICE_ROLE_KEY` | No | Server only key for email invitations |
 
-The app requires the URL and publishable key. It asks every visitor to sign in with a Supabase magic link before showing room controls. The app never expects a service role key in the browser.
+The app requires the URL and publishable key. It asks every visitor to sign in before showing room controls; password and email link flows are supported. The app never expects a service role key in the browser.
 
 The editor uses a real Yjs `Y.Doc` and `Y.Text`. `SupabaseProvider` sends CRDT updates over Supabase Realtime WebSockets, and `SupabasePersistence` stores the Yjs state in Postgres. No OnlyOffice license or separate WebSocket server is required.
 

@@ -46,6 +46,7 @@ export function Workspace({
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteStatus, setInviteStatus] = useState("");
   const [inviteBusy, setInviteBusy] = useState(false);
+  const renameVersion = useRef(0);
   const editTimer = useRef<number | undefined>(undefined);
   const wordCount = useMemo(
     () => (content.trim() ? content.trim().split(/\s+/).length : 0),
@@ -90,14 +91,19 @@ export function Workspace({
     if (nextTitle !== titleRef.current) {
       titleRef.current = nextTitle;
       replaceRoomTitle(roomRef.current, nextTitle);
-      if (supabase)
+      if (supabase) {
+        const version = ++renameVersion.current;
         void new RoomApi(supabase)
           .record(room.id, "room_renamed", { title: nextTitle })
           .then(async () => {
-            setActivityError("");
+            if (version === renameVersion.current) setActivityError("");
             await refresh();
           })
-          .catch((error) => setActivityError(errorMessage(error)));
+          .catch((error) => {
+            if (version === renameVersion.current)
+              setActivityError(errorMessage(error));
+          });
+      }
     }
   }
   async function copyInvite() {
