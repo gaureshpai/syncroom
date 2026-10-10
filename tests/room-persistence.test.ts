@@ -584,3 +584,229 @@ test("out-of-order broadcast resolved during durable replay remains a dependency
     reloaded.destroy();
   }
 });
+
+function cappedStore() {
+  const store = memoryStore();
+  const append = store.client.rpc.bind(store.client);
+  const attemptedSizes: number[] = [];
+  const client = {
+    ...store.client,
+    rpc: async (
+      name: string,
+      args: { p_id: string; p_room: string; p_state: string },
+    ) => {
+      attemptedSizes.push(args.p_state.length);
+      if (args.p_state.length > 2 * 1024 * 1024)
+        return { error: { code: "P0001", message: "Invalid update payload" } };
+      return append(name, args);
+    },
+  } as unknown as SupabaseClient;
+  return { ...store, client, attemptedSizes };
+}
+
+test("rapid near-limit replacements persist under the strict append payload cap", async () => {
+  const store = cappedStore(),
+    doc = new Y.Doc(),
+    reloaded = new Y.Doc();
+  const persistence = new RoomPersistence(
+    "abcdefgh",
+    doc,
+    store.client,
+    () => {},
+    60000,
+  );
+  let latest = "";
+  try {
+    await persistence.ready;
+    const text = doc.getText("document");
+    for (let i = 0; i < 9; i++) {
+      latest = String(i).repeat(250 * 1024);
+      doc.transact(() => {
+        text.delete(0, text.length);
+        text.insert(0, latest);
+      });
+    }
+    await persistence.flush();
+    assert.equal(persistence.hasPendingWrites, false);
+    assert.ok(store.rows.length > 0);
+    assert.ok(store.attemptedSizes.every((size) => size <= 2 * 1024 * 1024));
+    for (const row of store.rows)
+      Y.applyUpdate(reloaded, decodeUpdate(row.state));
+    assert.equal(reloaded.getText("document").toString(), latest);
+  } finally {
+    await persistence.destroy();
+    doc.destroy();
+    reloaded.destroy();
+  }
+});
+
+test("large concurrent peer state persists as bounded appends and reloads exactly", async () => {
+  const store = cappedStore(),
+    doc = new Y.Doc(),
+    reloaded = new Y.Doc();
+  const senders = Array.from({ length: 9 }, () => new Y.Doc());
+  const persistence = new RoomPersistence(
+    "abcdefgh",
+    doc,
+    store.client,
+    () => {},
+    60000,
+  );
+  try {
+    await persistence.ready;
+    for (let i = 0; i < senders.length; i++) {
+      senders[i].getText("document").insert(0, String(i).repeat(250 * 1024));
+      Y.applyUpdate(doc, Y.encodeStateAsUpdate(senders[i]), "remote");
+    }
+    const expected = doc.getText("document").toString();
+    assert.ok(
+      encodeUpdate(Y.encodeStateAsUpdate(doc)).length > 2 * 1024 * 1024,
+    );
+    // Each peer contributed a valid bounded update, even though their merged
+    // concurrent state exceeds the append cap. All must eventually acknowledge.
+    for (
+      let attempt = 0;
+      persistence.hasPendingWrites && attempt < 16;
+      attempt++
+    )
+      await persistence.flush();
+    assert.equal(persistence.hasPendingWrites, false);
+    assert.ok(store.rows.length >= 2);
+    assert.ok(store.attemptedSizes.every((size) => size <= 2 * 1024 * 1024));
+    for (const row of store.rows)
+      Y.applyUpdate(reloaded, decodeUpdate(row.state));
+    assert.equal(reloaded.getText("document").toString(), expected);
+  } finally {
+    await persistence.destroy();
+    doc.destroy();
+    reloaded.destroy();
+    for (const sender of senders) sender.destroy();
+  }
+});
+
+test("destroy drains later edits after an initial failed append retries successfully", async () => {
+  const store = memoryStore(),
+    doc = new Y.Doc(),
+    reloaded = new Y.Doc();
+  const persistence = new RoomPersistence(
+    "abcdefgh",
+    doc,
+    store.client,
+    () => {},
+    60000,
+  );
+  try {
+    await persistence.ready;
+    store.setFail(true);
+    doc.getText("document").insert(0, "first");
+    await persistence.flush();
+    doc.getText("document").insert(5, " second");
+    store.setFail(false);
+    await persistence.destroy();
+    assert.equal(persistence.hasPendingWrites, false);
+    assert.equal(store.rows.length, 2);
+    for (const row of store.rows)
+      Y.applyUpdate(reloaded, decodeUpdate(row.state));
+    assert.equal(reloaded.getText("document").toString(), "first second");
+  } finally {
+    await persistence.destroy();
+    doc.destroy();
+    reloaded.destroy();
+  }
+});
+
+test("one oversized aggregate broadcast partitions clients into bounded durable appends", async () => {
+  const store = cappedStore(),
+    doc = new Y.Doc(),
+    reloaded = new Y.Doc();
+  const senders = Array.from({ length: 9 }, () => new Y.Doc());
+  const persistence = new RoomPersistence(
+    "abcdefgh",
+    doc,
+    store.client,
+    () => {},
+    60000,
+  );
+  try {
+    await persistence.ready;
+    const updates = senders.map((sender, i) => {
+      sender.getText("document").insert(0, String(i).repeat(250 * 1024));
+      return Y.encodeStateAsUpdate(sender);
+    });
+    const aggregate = Y.mergeUpdates(updates);
+    assert.ok(encodeUpdate(aggregate).length > 2 * 1024 * 1024);
+    Y.applyUpdate(doc, aggregate, "remote");
+    const expected = doc.getText("document").toString();
+    await persistence.flush();
+    assert.equal(persistence.hasPendingWrites, false);
+    assert.ok(store.rows.length >= 2);
+    assert.ok(store.attemptedSizes.every((size) => size <= 2 * 1024 * 1024));
+    for (const row of store.rows)
+      Y.applyUpdate(reloaded, decodeUpdate(row.state));
+    assert.equal(reloaded.getText("document").toString(), expected);
+  } finally {
+    await persistence.destroy();
+    doc.destroy();
+    reloaded.destroy();
+    for (const sender of senders) sender.destroy();
+  }
+});
+
+test("bounded client partitions acknowledge unresolved dependencies without losing or reappending them", async () => {
+  const store = cappedStore(),
+    doc = new Y.Doc(),
+    reloaded = new Y.Doc();
+  const senders = Array.from({ length: 9 }, () => new Y.Doc());
+  const persistence = new RoomPersistence(
+    "abcdefgh",
+    doc,
+    store.client,
+    () => {},
+    60000,
+  );
+  try {
+    await persistence.ready;
+    senders.forEach((sender, i) => {
+      sender.clientID = i + 1;
+    });
+    senders[1].clientID = 900;
+    senders[0].getText("document").insert(0, "A".repeat(250 * 1024));
+    const predecessor = Y.encodeStateAsUpdate(senders[0]);
+    Y.applyUpdate(senders[1], predecessor);
+    const predecessorVector = Y.encodeStateVector(senders[1]);
+    senders[1].getText("document").insert(250 * 1024, "B".repeat(250 * 1024));
+    const dependent = Y.encodeStateAsUpdate(senders[1], predecessorVector);
+    const updates = [predecessor, dependent];
+    for (let i = 2; i < senders.length; i++) {
+      senders[i].getText("document").insert(0, String(i).repeat(250 * 1024));
+      updates.push(Y.encodeStateAsUpdate(senders[i]));
+    }
+    Y.applyUpdate(doc, Y.mergeUpdates(updates), "remote");
+    const expected = doc.getText("document").toString();
+    await persistence.flush();
+    assert.equal(persistence.hasPendingWrites, false);
+    assert.ok(store.rows.length >= 2);
+    assert.ok(store.attemptedSizes.every((size) => size <= 2 * 1024 * 1024));
+    // Partitioning visits client 900 before predecessor client 1. Its successful
+    // append is durable even though the mirror cannot yet integrate its structs.
+    const first = decodeUpdate(store.rows[0].state);
+    assert.ok(
+      Y.decodeUpdate(first).structs.some((struct) => struct.id.client === 900),
+    );
+    Y.applyUpdate(reloaded, first);
+    assert.equal(reloaded.getText("document").toString().includes("B"), false);
+    for (const row of store.rows.slice(1))
+      Y.applyUpdate(reloaded, decodeUpdate(row.state));
+    assert.equal(reloaded.getText("document").toString(), expected);
+    const count = store.rows.length;
+    await persistence.flush();
+    await persistence.pull();
+    await persistence.flush();
+    assert.equal(store.rows.length, count);
+  } finally {
+    await persistence.destroy();
+    doc.destroy();
+    reloaded.destroy();
+    for (const sender of senders) sender.destroy();
+  }
+});

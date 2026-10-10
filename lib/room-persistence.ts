@@ -1,6 +1,11 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import * as Y from "yjs";
 
+const MAX_ENCODED_UPDATE_BYTES = 2 * 1024 * 1024;
+function fitsAppend(update: Uint8Array) {
+  return Math.ceil(update.byteLength / 3) * 4 <= MAX_ENCODED_UPDATE_BYTES;
+}
+
 export type PersistenceState =
   | "loading"
   | "ready"
@@ -8,9 +13,10 @@ export type PersistenceState =
   | "saved"
   | "error";
 export function encodeUpdate(update: Uint8Array) {
-  let value = "";
-  for (const byte of update) value += String.fromCharCode(byte);
-  return btoa(value);
+  const chunks: string[] = [];
+  for (let offset = 0; offset < update.length; offset += 8192)
+    chunks.push(String.fromCharCode(...update.subarray(offset, offset + 8192)));
+  return btoa(chunks.join(""));
 }
 export function decodeUpdate(value: string) {
   return Uint8Array.from(atob(value), (character) => character.charCodeAt(0));
@@ -20,6 +26,7 @@ export function decodeUpdate(value: string) {
 // browser's state. Polling repairs missed broadcasts and reconnect gaps.
 export class RoomPersistence {
   private pending: Uint8Array[] = [];
+  private dirty = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private poll: ReturnType<typeof setInterval> | undefined;
   private writing: Promise<void> | undefined;
@@ -56,6 +63,7 @@ export class RoomPersistence {
     // A broadcast is not a durable acknowledgement. Persist received deltas
     // alongside local edits so their CRDT dependencies survive sender loss.
     this.pending.push(update);
+    this.dirty = true;
     this.emit("saving");
     this.schedule();
   };
@@ -146,7 +154,60 @@ export class RoomPersistence {
     }
   }
   get hasPendingWrites() {
-    return Boolean(this.pending.length || this.retry || this.writing);
+    return Boolean(
+      this.dirty || this.pending.length || this.retry || this.writing,
+    );
+  }
+
+  private nextBatch() {
+    // Include acknowledged structs that still await CRDT dependencies. They
+    // are already stored even if the mirror cannot integrate them yet.
+    const durableVector = Y.encodeStateVectorFromUpdate(
+      Y.encodeStateAsUpdate(this.durableDoc),
+    );
+    const update = Y.diffUpdate(
+      Y.mergeUpdates([
+        ...this.pending,
+        Y.encodeStateAsUpdate(this.doc, durableVector),
+      ]),
+      durableVector,
+    );
+    if (fitsAppend(update)) {
+      this.pending = [];
+      this.dirty = false;
+      return { id: crypto.randomUUID(), state: encodeUpdate(update) };
+    }
+    // Keep each RPC below the SQL limit. Remaining state stays dirty until a
+    // final complete diff is acknowledged, including implicit dependencies.
+    let selected: Uint8Array | undefined;
+    let count = 0;
+    for (const pending of this.pending) {
+      const delta = Y.diffUpdate(pending, durableVector);
+      const candidate = selected ? Y.mergeUpdates([selected, delta]) : delta;
+      if (!fitsAppend(candidate)) break;
+      selected = candidate;
+      count++;
+    }
+    if (selected) {
+      this.pending.splice(0, count);
+      return { id: crypto.randomUUID(), state: encodeUpdate(selected) };
+    }
+    // A provider may deliver many clients in one aggregate update. Partition
+    // integrated structs by client using the public state-vector API.
+    const known = Y.decodeStateVector(durableVector);
+    const current = Y.decodeStateVector(Y.encodeStateVector(this.doc));
+    for (const [client, clock] of current) {
+      if (clock <= (known.get(client) ?? 0)) continue;
+      const target = new Map(current);
+      target.set(client, known.get(client) ?? 0);
+      const candidate = Y.encodeStateAsUpdate(
+        this.doc,
+        Y.encodeStateVector(target),
+      );
+      if (fitsAppend(candidate))
+        return { id: crypto.randomUUID(), state: encodeUpdate(candidate) };
+    }
+    throw new Error("A single client update exceeds the append limit");
   }
 
   async flush(): Promise<void> {
@@ -156,22 +217,18 @@ export class RoomPersistence {
       await this.writing;
       // A failed request retains the same id for an idempotent retry.
       if (this.retry) return;
-      if (this.pending.length) return this.flush();
+      if (this.pending.length || this.dirty) return this.flush();
       return;
     }
-    if (!this.retry && !this.pending.length) return;
-    const batch = this.retry ?? {
-      id: crypto.randomUUID(),
-      // Broadcast structs can integrate only when a later database replay supplies
-      // their predecessors. Compare with known durable structs rather than
-      // trusting update-event origins to identify every unsaved dependency.
-      state: encodeUpdate(
-        Y.mergeUpdates([
-          ...this.pending.splice(0),
-          Y.encodeStateAsUpdate(this.doc, Y.encodeStateVector(this.durableDoc)),
-        ]),
-      ),
-    };
+    if (!this.retry && !this.pending.length && !this.dirty) return;
+    let batch: { id: string; state: string };
+    try {
+      batch = this.retry ?? this.nextBatch();
+    } catch {
+      this.writeFailed = true;
+      this.emit("error");
+      return;
+    }
     this.retry = batch;
     this.writing = (async () => {
       try {
@@ -186,7 +243,7 @@ export class RoomPersistence {
         this.retry = undefined;
         this.writeFailed = false;
         this.acknowledged = true;
-        this.emit(this.pending.length ? "saving" : "saved");
+        this.emit(this.pending.length || this.dirty ? "saving" : "saved");
       } catch {
         this.writeFailed = true;
         this.emit("error");
@@ -198,7 +255,9 @@ export class RoomPersistence {
     } finally {
       this.writing = undefined;
     }
-    if (this.pending.length && !this.stopped && !this.retry) this.schedule();
+    // Explicit flush and teardown drain every accepted batch, even after a
+    // successful retry and even when listeners/timers have already stopped.
+    if ((this.pending.length || this.dirty) && !this.retry) return this.flush();
   }
   async destroy() {
     if (this.stopped) return;

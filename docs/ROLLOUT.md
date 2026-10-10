@@ -162,8 +162,13 @@ The editor accepts documents up to 256 KiB of UTF-8 text. Oversized input and
 formatting changes are rejected before mutating the shared document; the previous
 text stays available and a smaller edit can be saved. This leaves room under the
 2 MiB encoded database update limit for ordinary edits. This is not a general
-compaction or unlimited offline batching mechanism; accumulated CRDT history and
-unsaved updates still need operational monitoring.
+compaction or unlimited offline batching mechanism. Persistence caps each encoded
+append at 2 MiB, drains bounded queued batches, and partitions aggregate updates
+by client where necessary. Saved is reported only after all accepted state is
+acknowledged, including dependency partitions. A single client's indivisible
+history or a deletion set above this limit still requires a reviewed compaction
+procedure; no compaction tool is supplied. Such a payload is not sent repeatedly
+as an oversized RPC. Accumulated CRDT history still needs operational monitoring.
 
 If pre-deployment migration checks fail, retain maintenance mode and do not deploy the new client. Restore the tested backup only through the reviewed recovery procedure, accounting for any writes after the backup.
 
