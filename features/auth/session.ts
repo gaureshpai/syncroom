@@ -15,12 +15,15 @@ export async function consumeAuthCallback(
   const hash = new URLSearchParams(url.hash.slice(1));
   const access = hash.get("access_token"),
     refresh = hash.get("refresh_token");
+  const recovery =
+    url.searchParams.get("type") === "recovery" ||
+    hash.get("type") === "recovery";
   const key = code ?? (access && refresh ? access : null);
   if (url.searchParams.get("type") === "recovery") {
     url.searchParams.delete("type");
     if (!key) replace(`${url.pathname}${url.search}${url.hash}`);
   }
-  if (!key) return;
+  if (!key) return false;
   let callback = callbacks.get(client);
   if (callback?.key !== key) {
     callback = {
@@ -39,6 +42,7 @@ export async function consumeAuthCallback(
   }
   try {
     await callback.promise;
+    return recovery;
   } finally {
     url.searchParams.delete("code");
     url.hash = "";

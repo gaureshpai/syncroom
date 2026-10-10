@@ -58,10 +58,12 @@ function RoomApplication() {
     const token = params.get("inviteToken");
     if (!token) return;
     let cancelled = false;
+    setInviteError("");
     (async () => {
       try {
         const snapshot = await acceptInvitation(supabase, userId, token);
         if (!cancelled) {
+          setInviteError("");
           setSelection({ userId, room: snapshot });
           window.history.replaceState({}, "", "/");
         }

@@ -117,3 +117,27 @@ test("recovery query markers are consumed without losing invitation parameters",
     assert.equal(path, "/?inviteToken=invite");
   }
 });
+
+test("only a successfully consumed recovery callback enables recovery", async () => {
+  const client = {
+    auth: {
+      exchangeCodeForSession: async () => ({ error: null }),
+      setSession: async () => ({ error: null }),
+    },
+  } as unknown as SupabaseClient;
+  for (const [suffix, expected] of [
+    ["?type=recovery", false],
+    ["?type=recovery&code=valid", true],
+    ["?code=valid", false],
+    ["#type=recovery&access_token=access&refresh_token=refresh", true],
+  ] as const) {
+    assert.equal(
+      await consumeAuthCallback(
+        client,
+        `https://example.com/${suffix}`,
+        () => {},
+      ),
+      expected,
+    );
+  }
+});
