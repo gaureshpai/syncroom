@@ -28,6 +28,7 @@ export class RoomPersistence {
   private stopped = false;
   private loaded = false;
   private writeFailed = false;
+  private acknowledged = false;
   private retry: { id: string; state: string } | undefined;
   readonly ready: Promise<void>;
 
@@ -117,7 +118,9 @@ export class RoomPersistence {
             ? "error"
             : this.hasPendingWrites
               ? "saving"
-              : "ready",
+              : this.acknowledged
+                ? "saved"
+                : "ready",
         );
       } catch {
         this.emit("error");
@@ -160,6 +163,7 @@ export class RoomPersistence {
         if (error && error.code !== "23505") throw error;
         this.retry = undefined;
         this.writeFailed = false;
+        this.acknowledged = true;
         this.emit(this.pending.length ? "saving" : "saved");
       } catch {
         this.writeFailed = true;
