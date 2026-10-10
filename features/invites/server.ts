@@ -177,11 +177,23 @@ export function createInviteHandler(deps: Dependencies) {
         let expired = false;
         for (let attempt = 0; attempt < 2; attempt++) {
           try {
-            const { error: expiryError } = await deps.admin
+            const {
+              data: expiredInvite,
+              error: expiryError,
+            }: {
+              data: { id: string; expires_at: string } | null;
+              error: unknown;
+            } = await deps.admin
               .from("room_invites")
               .update({ expires_at: new Date(0).toISOString() })
-              .eq("id", reserved);
-            if (!expiryError) {
+              .eq("id", reserved)
+              .select("id,expires_at")
+              .maybeSingle();
+            if (
+              !expiryError &&
+              expiredInvite?.id === reserved &&
+              new Date(expiredInvite.expires_at).getTime() === 0
+            ) {
               expired = true;
               break;
             }

@@ -13,6 +13,9 @@ function handler(
     link?: boolean;
     cleanup?: boolean;
     cleanupErrors?: number;
+    zeroRows?: boolean;
+    wrongRow?: boolean;
+    unexpired?: boolean;
   } = {},
 ) {
   const invalidated: { id: string; expires_at: string }[] = [],
@@ -39,13 +42,30 @@ function handler(
       return {
         update(values: { expires_at: string }) {
           return {
-            eq: async (_key: string, id: string) => {
-              invalidated.push({ id, ...values });
-              if (options.cleanup) throw new Error("secret cleanup error");
-              if (invalidated.length <= (options.cleanupErrors ?? 0))
-                return { error: { message: "secret cleanup error" } };
-              return { error: null };
-            },
+            eq: (_key: string, id: string) => ({
+              select: () => ({
+                maybeSingle: async () => {
+                  invalidated.push({ id, ...values });
+                  if (options.cleanup) throw new Error("secret cleanup error");
+                  if (invalidated.length <= (options.cleanupErrors ?? 0))
+                    return {
+                      data: null,
+                      error: { message: "secret cleanup error" },
+                    };
+                  return {
+                    data: options.zeroRows
+                      ? null
+                      : {
+                          id: options.wrongRow ? "other-id" : id,
+                          expires_at: options.unexpired
+                            ? "2099-01-01T00:00:00.000Z"
+                            : values.expires_at,
+                        },
+                    error: null,
+                  };
+                },
+              }),
+            }),
           };
         },
         insert: async () => ({
@@ -214,13 +234,20 @@ test("failed delivery attempts remain rate limited and their tokens cannot join"
       },
       from: () => ({
         update: (values: { expires_at: string }) => ({
-          eq: async (_key: string, id: string) => {
-            await db.query(
-              "update public.room_invites set expires_at = $1 where id = $2",
-              [values.expires_at, id],
-            );
-            return { error: null };
-          },
+          eq: (_key: string, id: string) => ({
+            select: () => ({
+              maybeSingle: async () => {
+                const { rows } = await db.query<{
+                  id: string;
+                  expires_at: Date;
+                }>(
+                  "update public.room_invites set expires_at = $1 where id = $2 returning id, expires_at",
+                  [values.expires_at, id],
+                );
+                return { data: rows[0] ?? null, error: null };
+              },
+            }),
+          }),
         }),
       }),
     } as unknown as SupabaseClient;
@@ -317,5 +344,24 @@ test("returned expiry errors retry once and persistent errors report unconfirmed
         /expiry could not be confirmed.*may remain valid/,
       );
     assert.doesNotMatch(JSON.stringify(body), /secret|diagnostics/);
+  }
+});
+
+test("expiry requires a returned matching expired row, not merely error:null", async () => {
+  for (const options of [
+    { zeroRows: true },
+    { wrongRow: true },
+    { unexpired: true },
+  ]) {
+    const h = handler({ fail: true, ...options });
+    const response = await h.post(
+      request({ roomId: "abcdefgh", email: "a@example.com" }),
+    );
+    assert.equal(response.status, 502);
+    assert.equal(h.invalidated.length, 2);
+    assert.match(
+      (await response.json()).error,
+      /expiry could not be confirmed.*may remain valid/,
+    );
   }
 });
