@@ -5,6 +5,20 @@ const MAX_ENCODED_UPDATE_BYTES = 2 * 1024 * 1024;
 function fitsAppend(update: Uint8Array) {
   return Math.ceil(update.byteLength / 3) * 4 <= MAX_ENCODED_UPDATE_BYTES;
 }
+type ClockRange = { clock: number; len: number };
+function firstMissingClock(
+  start: number,
+  length: number,
+  stored: readonly ClockRange[],
+) {
+  let clock = start;
+  for (const range of stored) {
+    if (range.clock > clock) break;
+    clock = Math.max(clock, range.clock + range.len);
+    if (clock >= start + length) return;
+  }
+  return clock;
+}
 
 export type PersistenceState =
   | "loading"
@@ -196,16 +210,61 @@ export class RoomPersistence {
   private nextBatch(): { id: string; state: string } | undefined {
     // Include acknowledged structs that still await CRDT dependencies. They
     // are already stored even if the mirror cannot integrate them yet.
-    const durableVector = Y.encodeStateVectorFromUpdate(
-      Y.encodeStateAsUpdate(this.durableDoc),
-    );
-    const update = Y.diffUpdate(
+    const durableState = Y.encodeStateAsUpdate(this.durableDoc);
+    const durableVector = Y.encodeStateVectorFromUpdate(durableState);
+    let update = Y.diffUpdate(
       Y.mergeUpdates([
         ...this.pending,
         ...(this.dirty ? [Y.encodeStateAsUpdate(this.doc, durableVector)] : []),
       ]),
       durableVector,
     );
+    // State vectors cannot acknowledge noncontiguous suffixes. Inspect stored
+    // ranges explicitly so unrelated edits do not resend those client shards.
+    const stored = Y.decodeUpdate(durableState);
+    const ranges = new Map<number, ClockRange[]>();
+    for (const struct of stored.structs) {
+      if (struct instanceof Y.Skip) continue;
+      const clientRanges = ranges.get(struct.id.client) ?? [];
+      clientRanges.push({ clock: struct.id.clock, len: struct.length });
+      ranges.set(struct.id.client, clientRanges);
+    }
+    const decoded = Y.decodeUpdate(update);
+    const filter = Y.decodeStateVector(durableVector);
+    const missing = new Map<number, number>();
+    for (const struct of decoded.structs) {
+      if (struct instanceof Y.Skip) continue;
+      const client = struct.id.client;
+      filter.set(
+        client,
+        Math.max(filter.get(client) ?? 0, struct.id.clock + struct.length),
+      );
+      const first = firstMissingClock(
+        struct.id.clock,
+        struct.length,
+        ranges.get(client) ?? [],
+      );
+      if (first !== undefined)
+        missing.set(client, Math.min(missing.get(client) ?? first, first));
+    }
+    const newDeletes = [...decoded.ds.clients].some(([client, deletes]) =>
+      deletes.some(
+        (range) =>
+          firstMissingClock(
+            range.clock,
+            range.len,
+            stored.ds.clients.get(client) ?? [],
+          ) !== undefined,
+      ),
+    );
+    if (!missing.size && !newDeletes) {
+      this.pending = [];
+      this.dirty = false;
+      return;
+    }
+    for (const [client, clock] of missing) filter.set(client, clock);
+    const acknowledgedVector = Y.encodeStateVector(filter);
+    update = Y.diffUpdate(update, acknowledgedVector);
     if (fitsAppend(update)) {
       this.pending = [];
       this.dirty = false;
@@ -220,7 +279,7 @@ export class RoomPersistence {
     let selected: Uint8Array | undefined;
     let count = 0;
     for (const pending of this.pending) {
-      const delta = Y.diffUpdate(pending, durableVector);
+      const delta = Y.diffUpdate(pending, acknowledgedVector);
       const decoded = Y.decodeUpdate(delta);
       if (!decoded.structs.length && !decoded.ds.clients.size) {
         count++;

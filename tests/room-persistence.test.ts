@@ -985,6 +985,25 @@ test("oversized unresolved broadcast persists bounded client suffixes before pre
       "unresolved but received structs must be durably appended",
     );
     assert.ok(store.attemptedSizes.every((size) => size <= 2 * 1024 * 1024));
+    const savedSuffixCount = store.rows.length;
+    doc.getText("document").insert(0, " unrelated");
+    await persistence.flush();
+    assert.equal(persistence.hasPendingWrites, false);
+    const unrelatedRows = store.rows.slice(savedSuffixCount);
+    assert.equal(
+      unrelatedRows.length,
+      1,
+      "a tiny local edit must not reappend acknowledged unresolved peer suffixes",
+    );
+    assert.ok(
+      unrelatedRows.reduce((bytes, row) => bytes + row.state.length, 0) < 1024,
+    );
+    for (const row of unrelatedRows) {
+      const decoded = Y.decodeUpdate(decodeUpdate(row.state));
+      assert.ok(
+        decoded.structs.every((struct) => struct.id.client === doc.clientID),
+      );
+    }
     for (const predecessor of predecessors)
       Y.applyUpdate(doc, predecessor, "remote");
     const expected = doc.getText("document").toString();

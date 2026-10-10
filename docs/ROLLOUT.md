@@ -165,8 +165,11 @@ text stays available and a smaller edit can be saved. This leaves room under the
 compaction or unlimited offline batching mechanism. Persistence caps each encoded
 append at 2 MiB, drains bounded queued batches, and partitions aggregate updates
 by client where necessary. Saved is reported only after all accepted state is
-acknowledged, including dependency partitions. A single client's indivisible
-history or a deletion set above this limit still requires a reviewed compaction
+acknowledged, including dependency partitions.
+Stored ranges are tracked separately from contiguous state vectors, so unrelated
+edits do not reappend already durable clients with missing predecessors.
+A single client's indivisible history or a deletion set above this limit still
+requires a reviewed compaction
 procedure; no compaction tool is supplied. Such a payload is not sent repeatedly
 as an oversized RPC. Accumulated CRDT history still needs operational monitoring.
 
