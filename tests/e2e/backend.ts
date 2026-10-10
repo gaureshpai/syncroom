@@ -50,6 +50,7 @@ export function backend() {
     startedRenames: number;
     writes: number;
     passwordUpdates: number;
+    callbackExchanges: number;
     logoutRequests: number;
     startedWrites: number;
     delayWrite?: () => Promise<void>;
@@ -60,6 +61,7 @@ export function backend() {
     startedRenames: 0,
     writes: 0,
     passwordUpdates: 0,
+    callbackExchanges: 0,
     logoutRequests: 0,
     startedWrites: 0,
   };
@@ -90,6 +92,19 @@ export function backend() {
           headers: cors,
         });
       if (url.pathname === "/auth/v1/token") {
+        if (
+          url.searchParams.get("grant_type") === "pkce" &&
+          failures.callbackExchanges > 0
+        ) {
+          failures.callbackExchanges--;
+          return reply(
+            {
+              error: "invalid_grant",
+              error_description: "Authentication code expired",
+            },
+            400,
+          );
+        }
         user = identity(body.email ?? user.email);
         return reply(session(user));
       }

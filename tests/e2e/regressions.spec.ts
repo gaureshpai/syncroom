@@ -297,3 +297,36 @@ test("switching authenticated identity cannot retain the previous room or docume
   expect(ids).toHaveLength(2);
   expect(ids[0]).not.toBe(ids[1]);
 });
+
+test("successful password signin clears an expired callback error without reloading", async ({
+  page,
+}) => {
+  const db = backend();
+  db.failures.callbackExchanges = 1;
+  await page.context().addCookies([
+    {
+      name: "syncroom-auth-code-verifier",
+      value: `base64-${Buffer.from(JSON.stringify("test-code-verifier")).toString("base64url")}`,
+      url: "http://127.0.0.1:3100",
+    },
+  ]);
+  await db.attach(page);
+  await page.goto("/?code=expired-authentication-code");
+  await expect(
+    page.getByRole("button", { name: "Sign in", exact: true }),
+  ).toBeVisible();
+  await expect(page.locator("p[role=alert]")).toContainText(
+    "Authentication code expired",
+  );
+  await page
+    .getByLabel("Email address", { exact: true })
+    .fill("alice@example.com");
+  await page.getByLabel("Password", { exact: true }).fill("password123");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Create private room" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Authentication code expired", { exact: true }),
+  ).toHaveCount(0);
+});
