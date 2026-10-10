@@ -12,6 +12,7 @@ function handler(
     audit?: boolean;
     link?: boolean;
     cleanup?: boolean;
+    cleanupErrors?: number;
   } = {},
 ) {
   const invalidated: { id: string; expires_at: string }[] = [],
@@ -41,6 +42,8 @@ function handler(
             eq: async (_key: string, id: string) => {
               invalidated.push({ id, ...values });
               if (options.cleanup) throw new Error("secret cleanup error");
+              if (invalidated.length <= (options.cleanupErrors ?? 0))
+                return { error: { message: "secret cleanup error" } };
               return { error: null };
             },
           };
@@ -181,7 +184,12 @@ test("link-generation failures expire attempts and cleanup errors stay controlle
     );
     assert.equal(response.status, 502);
     assert.equal(h.requests.length, 0);
-    assert.equal(h.invalidated.length, 1);
+    assert.equal(h.invalidated.length, cleanup ? 2 : 1);
+    if (cleanup)
+      assert.match(
+        (await response.clone().json()).error,
+        /expiry could not be confirmed.*may remain valid/,
+      );
     assert.doesNotMatch(JSON.stringify(await response.json()), /secret/);
   }
 });
@@ -290,5 +298,24 @@ test("failed delivery attempts remain rate limited and their tokens cannot join"
       );
   } finally {
     await db.close();
+  }
+});
+
+test("returned expiry errors retry once and persistent errors report unconfirmed validity", async () => {
+  for (const cleanupErrors of [1, 2]) {
+    const h = handler({ fail: true, cleanupErrors });
+    const response = await h.post(
+      request({ roomId: "abcdefgh", email: "a@example.com" }),
+    );
+    assert.equal(response.status, 502);
+    assert.equal(h.invalidated.length, 2);
+    const body = await response.json();
+    if (cleanupErrors === 1) assert.match(body.error, /Email delivery failed/);
+    else
+      assert.match(
+        body.error,
+        /expiry could not be confirmed.*may remain valid/,
+      );
+    assert.doesNotMatch(JSON.stringify(body), /secret|diagnostics/);
   }
 });

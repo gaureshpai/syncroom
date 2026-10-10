@@ -171,25 +171,36 @@ export function createInviteHandler(deps: Dependencies) {
         { headers: { "Cache-Control": "no-store" } },
       );
     } catch (error) {
+      if (reserved && !sent && safeToInvalidate) {
+        // Expiring the same row is idempotent. Retain the attempt for rate limits
+        // and retry once when PostgREST returns an error or the request throws.
+        let expired = false;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const { error: expiryError } = await deps.admin
+              .from("room_invites")
+              .update({ expires_at: new Date(0).toISOString() })
+              .eq("id", reserved);
+            if (!expiryError) {
+              expired = true;
+              break;
+            }
+          } catch {
+            /* The next attempt can confirm an ambiguous update outcome. */
+          }
+        }
+        if (!expired)
+          return jsonError(
+            "Email was not sent, but invitation expiry could not be confirmed. The invitation may remain valid; contact the room owner before retrying.",
+            502,
+          );
+      }
       return error instanceof HttpError
         ? jsonError(error.message, error.status)
         : jsonError(
             "Invitation delivery is unavailable. Please try again later.",
             502,
           );
-    } finally {
-      if (reserved && !sent && safeToInvalidate) {
-        // Keep failed attempts in the rate-limit ledger while invalidating the
-        // undelivered token. Never expose cleanup/provider diagnostics.
-        try {
-          await deps.admin
-            .from("room_invites")
-            .update({ expires_at: new Date(0).toISOString() })
-            .eq("id", reserved);
-        } catch {
-          /* Retain the attempt even when invalidation is unavailable. */
-        }
-      }
     }
   };
 }
