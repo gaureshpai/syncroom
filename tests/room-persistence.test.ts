@@ -289,3 +289,132 @@ test("early pulls share hydration and replay updates use the provider remote ori
     source.destroy();
   }
 });
+
+test("an acknowledged append whose response is lost retries the same id without losing later edits", async () => {
+  const store = memoryStore(),
+    doc = new Y.Doc(),
+    replay = new Y.Doc();
+  const rpc = store.client.rpc.bind(store.client);
+  const ids: string[] = [];
+  let ambiguous = true;
+  const client = {
+    ...store.client,
+    rpc: async (
+      name: string,
+      args: { p_id: string; p_room: string; p_state: string },
+    ) => {
+      ids.push(args.p_id);
+      const result = await rpc(name, args);
+      if (ambiguous) {
+        ambiguous = false;
+        return { error: { code: "network" } };
+      }
+      return result;
+    },
+  } as unknown as SupabaseClient;
+  const persistence = new RoomPersistence(
+    "abcdefgh",
+    doc,
+    client,
+    () => {},
+    60000,
+  );
+  try {
+    await persistence.ready;
+    doc.getText("document").insert(0, "first");
+    await persistence.flush();
+    assert.equal(persistence.hasPendingWrites, true);
+    doc.getText("document").insert(5, " second");
+    await persistence.flush();
+    await persistence.flush();
+    assert.equal(ids[0], ids[1]);
+    assert.notEqual(ids[1], ids[2]);
+    assert.equal(store.rows.length, 2);
+    for (const row of store.rows)
+      Y.applyUpdate(replay, decodeUpdate(row.state));
+    assert.equal(replay.getText("document").toString(), "first second");
+    assert.equal(persistence.hasPendingWrites, false);
+  } finally {
+    await persistence.destroy();
+    doc.destroy();
+    replay.destroy();
+  }
+});
+
+test("flush waits for the active request and drains edits made during that request", async () => {
+  const store = memoryStore(),
+    doc = new Y.Doc(),
+    replay = new Y.Doc();
+  let release: () => void = () => {},
+    calls = 0;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const rpc = store.client.rpc.bind(store.client);
+  const client = {
+    ...store.client,
+    rpc: async (
+      name: string,
+      args: { p_id: string; p_room: string; p_state: string },
+    ) => {
+      if (++calls === 1) await gate;
+      return rpc(name, args);
+    },
+  } as unknown as SupabaseClient;
+  const persistence = new RoomPersistence(
+    "abcdefgh",
+    doc,
+    client,
+    () => {},
+    60000,
+  );
+  try {
+    await persistence.ready;
+    doc.getText("document").insert(0, "A");
+    const first = persistence.flush();
+    doc.getText("document").insert(1, "B");
+    const final = persistence.flush();
+    release();
+    await Promise.all([first, final]);
+    assert.equal(persistence.hasPendingWrites, false);
+    assert.equal(store.rows.length, 2);
+    for (const row of store.rows)
+      Y.applyUpdate(replay, decodeUpdate(row.state));
+    assert.equal(replay.getText("document").toString(), "AB");
+  } finally {
+    await persistence.destroy();
+    doc.destroy();
+    replay.destroy();
+  }
+});
+
+test("failed hydration can retry without duplicating the already applied sequence window", async () => {
+  const store = memoryStore(),
+    doc = new Y.Doc(),
+    source = new Y.Doc(),
+    states: string[] = [];
+  source.getText("document").insert(0, "existing");
+  store.rows.push({
+    id: "1",
+    sequence: 1,
+    room: "abcdefgh",
+    state: encodeUpdate(Y.encodeStateAsUpdate(source)),
+  });
+  store.setReadFail(true);
+  const persistence = new RoomPersistence("abcdefgh", doc, store.client, (s) =>
+    states.push(s),
+  );
+  try {
+    await persistence.ready;
+    assert.equal(states.at(-1), "error");
+    store.setReadFail(false);
+    await Promise.all([persistence.pull(), persistence.pull()]);
+    assert.equal(states.at(-1), "ready");
+    assert.equal(doc.getText("document").toString(), "existing");
+    assert.equal(persistence.hasPendingWrites, false);
+  } finally {
+    await persistence.destroy();
+    doc.destroy();
+    source.destroy();
+  }
+});
