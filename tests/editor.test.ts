@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as Y from "yjs";
 import type { RoomConnection } from "../lib/yjs-room";
-import { replaceRoomText } from "../lib/yjs-room";
+import { MAX_DOCUMENT_BYTES, replaceRoomText } from "../lib/yjs-room";
 import { deliverInvites, inviteEmails } from "../features/invites/client";
 import { database, identity, member, owner } from "./database";
 
@@ -26,6 +26,36 @@ test("minimal edits preserve Unicode through encoded CRDT updates", () => {
     assert.equal(peer.getText("document").toString(), value);
     peer.destroy();
   }
+  doc.destroy();
+});
+test("oversized Unicode edits leave CRDT state untouched and later edits remain usable", () => {
+  const doc = new Y.Doc();
+  const room = { doc, text: doc.getText("document") } as RoomConnection;
+  const boundary = "é".repeat(MAX_DOCUMENT_BYTES / 2);
+  replaceRoomText(room, boundary);
+  assert.ok(
+    Buffer.from(Y.encodeStateAsUpdate(doc)).toString("base64").length <
+      2 * 1024 * 1024,
+  );
+  const before = Y.encodeStateAsUpdate(doc);
+  let updates = 0;
+  doc.on("update", () => updates++);
+  for (const rejected of [
+    boundary + "é",
+    "😀".repeat(MAX_DOCUMENT_BYTES / 4 + 1),
+    "x".repeat(2 * 1024 * 1024),
+  ]) {
+    assert.throws(
+      () => replaceRoomText(room, rejected),
+      /256 KiB document limit/,
+    );
+    assert.equal(room.text.toString(), boundary);
+    assert.deepEqual(Y.encodeStateAsUpdate(doc), before);
+  }
+  assert.equal(updates, 0);
+  replaceRoomText(room, "A smaller edit still works 😀");
+  assert.equal(updates, 1);
+  assert.equal(room.text.toString(), "A smaller edit still works 😀");
   doc.destroy();
 });
 test("invite batches validate every recipient and isolate per-email delivery failures", async () => {

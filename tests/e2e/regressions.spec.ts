@@ -414,3 +414,41 @@ test("footer reports durability only after acknowledgement through debounce, fai
     page.getByText("Yjs state persisted", { exact: false }),
   ).toBeVisible();
 });
+
+test("oversized pastes preserve acknowledged text and allow a subsequent save", async ({
+  page,
+}) => {
+  const db = backend();
+  await db.attach(page);
+  await signIn(page);
+  await createRoom(page);
+  const [id, room] = [...db.rooms.entries()][0];
+  const editor = page.getByLabel("Document content");
+  await editor.fill("Keep this acknowledged text");
+  await expect(
+    page.getByText("Saved in Supabase", { exact: true }),
+  ).toBeVisible();
+  const writes = db.failures.startedWrites;
+  await editor.fill("😀".repeat(400000));
+  await expect(
+    page.getByRole("alert").filter({ hasText: "256 KiB document limit" }),
+  ).toBeVisible();
+  await expect(editor).toHaveValue("Keep this acknowledged text");
+  await expect(editor).toBeEnabled();
+  expect(db.failures.startedWrites).toBe(writes);
+  await expect(
+    page.getByText("Saved in Supabase", { exact: true }),
+  ).toBeVisible();
+  await editor.fill("A smaller replacement saves successfully 😀");
+  await expect(
+    page.getByRole("alert").filter({ hasText: "256 KiB document limit" }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByText("Saved in Supabase", { exact: true }),
+  ).toBeVisible();
+  await page.reload();
+  await joinRoom(page, id, room.password);
+  await expect(page.getByLabel("Document content")).toHaveValue(
+    "A smaller replacement saves successfully 😀",
+  );
+});

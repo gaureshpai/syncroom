@@ -30,6 +30,7 @@ export function Workspace({
   const [activityErrors, setActivityErrors] = useState<
     Partial<Record<"edit" | "rename" | "signout", string>>
   >({});
+  const [editorError, setEditorError] = useState("");
   const activityError = Object.values(activityErrors).filter(Boolean).join(" ");
   const {
     content,
@@ -208,9 +209,20 @@ export function Workspace({
     const selected = content.slice(start, end) || "text";
     const next =
       content.slice(0, start) + marker + selected + marker + content.slice(end);
-    replaceRoomText(roomRef.current, next);
-    setContent(next);
-    recordEdit(next);
+    changeContent(next);
+  }
+  function changeContent(next: string) {
+    if (!roomRef.current || roomStatus !== "synced" || signingOut) return;
+    try {
+      // Validate before changing either the Y.Doc or the rendered value.
+      replaceRoomText(roomRef.current, next);
+      setContent(next);
+      setSaved(false);
+      setEditorError("");
+      recordEdit(next);
+    } catch (error) {
+      setEditorError(errorMessage(error));
+    }
   }
 
   return (
@@ -363,14 +375,11 @@ export function Workspace({
                   disabled={roomStatus !== "synced" || signingOut}
                   placeholder="Write the first line in this shared document."
                   onChange={(event) => {
-                    setContent(event.target.value);
-                    setSaved(false);
-                    if (roomRef.current)
-                      replaceRoomText(roomRef.current, event.target.value);
-                    recordEdit(event.target.value);
+                    changeContent(event.target.value);
                   }}
                   spellCheck
                 />
+                {editorError && <p role="alert">{editorError}</p>}
               </div>
               <div className="document-footer">
                 <span>{wordCount} words</span>
