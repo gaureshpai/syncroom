@@ -352,3 +352,65 @@ test("a bare recovery marker cannot send an existing session into password recov
   await expect(page).toHaveURL(/\/$/);
   expect(db.failures.passwordUpdates).toBe(0);
 });
+
+test("footer reports durability only after acknowledgement through debounce, failure and retry", async ({
+  page,
+}) => {
+  const db = backend();
+  await db.attach(page);
+  await signIn(page);
+  await createRoom(page);
+  await page.getByLabel("Document content").fill("Acknowledged baseline");
+  await expect(
+    page.getByText("Saved in Supabase", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Yjs state persisted", { exact: false }),
+  ).toBeVisible();
+  let release: () => void = () => {};
+  let releaseRetry: () => void = () => {};
+  const firstWrite = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const retryWrite = new Promise<void>((resolve) => {
+    releaseRetry = resolve;
+  });
+  db.failures.delayWrite = () => firstWrite;
+  db.failures.writes = 100;
+  const initialWrites = db.failures.startedWrites;
+  await page
+    .getByLabel("Document content")
+    .fill("Not durable until the database acknowledges this edit");
+  await expect(
+    page.getByText("Yjs state persisted", { exact: false }),
+  ).toHaveCount(0);
+  await expect
+    .poll(() => db.failures.startedWrites)
+    .toBeGreaterThan(initialWrites);
+  await expect(
+    page.getByText("Yjs state persisted", { exact: false }),
+  ).toHaveCount(0);
+  release();
+  await expect(
+    page.getByText("Persistence unavailable", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Yjs state persisted", { exact: false }),
+  ).toHaveCount(0);
+  db.failures.writes = 0;
+  db.failures.delayWrite = () => retryWrite;
+  const failedWrites = db.failures.startedWrites;
+  await expect
+    .poll(() => db.failures.startedWrites)
+    .toBeGreaterThan(failedWrites);
+  await expect(
+    page.getByText("Yjs state persisted", { exact: false }),
+  ).toHaveCount(0);
+  releaseRetry();
+  await expect(
+    page.getByText("Saved in Supabase", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Yjs state persisted", { exact: false }),
+  ).toBeVisible();
+});
