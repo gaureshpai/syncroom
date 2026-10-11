@@ -1,16 +1,22 @@
 # Syncroom audit and verification
 
 Audited target: `master` at `f134f57af4828cdc5e386c60bbf017767f86e953`.
-Execution: cloud workspace, independent of the user's laptop. No PRs were
-merged, auto-merge was not enabled, and no hosted production settings or SQL
-migrations were applied. Test email delivery uses mocks only.
+Execution: cloud workspace, independent of the user's laptop. PRs 5–31 were
+consolidated into predecessor audit branches; no release was merged into master.
+Auto-merge was not enabled, and no hosted production settings or SQL migrations
+were applied. Test email delivery uses mocks only. The sections below retain
+historical verification snapshots; the latest code verification is recorded here
+and in the release report on PR 1.
 
 ## Dependency and review order
 
-The PRs form a linear stack. Review/land them in numeric order and retarget
-each successor to master after its predecessor lands. Deploy the reviewed SQL
-migrations together with the corresponding client changes; older snapshot
-writers must be reloaded after migration 003.
+The original PRs formed a linear stack; later review fixes were stacked on the
+affected predecessor. Consolidate checked branches into their existing audit
+bases, then 4 → 3 → 2 into 1. Keep PR 1 targeting master open until the hosted
+release prerequisites are verified. Do not retarget intermediate clients to master
+or deploy them separately. Deploy all migrations 001–006 with the complete client;
+older snapshot writers and direct-browser append clients must reload during the
+coordinated cutover described in [ROLLOUT.md](ROLLOUT.md).
 
 | PR | Scope |
 | --- | --- |
@@ -59,8 +65,12 @@ are recorded in the follow-up review PR.
 
 ## Remaining operational limits
 
-- Review and apply migrations 001–005 to a disposable Supabase preview project
-  first. Hosted schema and Realtime behavior were not exercised with credentials.
+- Review and apply **all migrations 001–006**, in order, to an isolated Supabase
+  staging project first. Migration 006 is mandatory: it removes the old browser
+  append RPC and creates the service-only four-argument append called by the
+  authenticated server handler. Every save also requires server-only
+  `SUPABASE_SERVICE_ROLE_KEY`. Hosted schema/Realtime behavior must be verified
+  with actual authenticated sessions; mocked browser tests do not establish this.
 - Configure Auth redirect allow-lists for actual preview origins. No Auth or
   Vercel configuration was modified by this audit.
 - Immutable delta history needs a reviewed compaction/retention strategy.
@@ -132,3 +142,30 @@ See [ROLLOUT.md](ROLLOUT.md) for exact SQL order, inspection queries, configurat
 cutover and rollback. Production promotion is gated on hosted migration readiness;
 non-production consolidation into predecessor branches keeps the final master
 release separate. Do not infer hosted authenticated success from simulated tests.
+
+## Latest code verification: trusted append boundary
+
+PR 31 corrected malformed immutable update insertion and PostgREST error mapping.
+Its checked head `d8c678e223f2a61fe8248a053f0cf6a2205ed6e1` passed
+[Actions 38119128910](https://github.com/gaureshpai/syncroom/actions/runs/38119128910):
+**80 executable tests, 0 failures/skips**, **20 smoke contracts**, and **23 browser
+scenarios**, plus typecheck, lint, formatting, frozen install and production build.
+GitGuardian, Vercel build and completed current-head Codex review passed.
+The consolidated PR 4 code head `2a03fd044e7129da3440a9932d89019afb17c1f6`
+also passed those checks in
+[Actions 38119312330](https://github.com/gaureshpai/syncroom/actions/runs/38119312330).
+Documentation corrections require fresh current-head checks before consolidation.
+
+All six migrations were exercised against the original-schema fixture and reapplied
+locally. Unit/integration tests use actual Yjs and PGlite; browser scenarios run the
+real trusted handler with simulated Auth/database services. The handler validates
+canonical base64 and complete Yjs framing/application, not benign edit semantics
+or compatibility against every possible existing room history. Local Chromium
+installation remains blocked, so only actual CI browser results are counted.
+
+Read-only hosted inspection found the delta table and both append signatures absent
+and zero private Realtime policies. Preview/Production environment readiness and
+authenticated hosted collaboration remain blockers. No production deployment or
+post-promotion master CI is claimed. Follow [ROLLOUT.md](ROLLOUT.md) for backup,
+staging, all six SQL files, Auth/email/private Realtime, environment configuration,
+coordinated cutover, real two-user validation and rollback limitations.
