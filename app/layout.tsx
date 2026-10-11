@@ -1,5 +1,8 @@
+import { configuredSiteUrl } from "../lib/site-url";
 import type { Metadata } from "next";
 import "./globals.css";
+
+const metadataOrigin = configuredSiteUrl();
 
 export const metadata: Metadata = {
   title: "Syncroom | Collaborative documents",
@@ -16,14 +19,14 @@ export const metadata: Metadata = {
     "WebSocket",
     "open source",
   ],
-  metadataBase: new URL("https://syncroom-omega.vercel.app"),
+  metadataBase: metadataOrigin ? new URL(metadataOrigin) : undefined,
   openGraph: {
     title: "Syncroom | Collaborative documents",
     description:
       "A free open source learning room for Yjs and CRDT collaboration.",
     siteName: "Syncroom",
     type: "website",
-    url: "https://syncroom-omega.vercel.app",
+    url: metadataOrigin,
   },
   twitter: {
     card: "summary",

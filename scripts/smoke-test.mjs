@@ -1,9 +1,24 @@
 import { readFile } from "node:fs/promises";
 
-const page = await readFile(
-  new URL("../app/page.tsx", import.meta.url),
-  "utf8",
-);
+const read = (path) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
+const page = (
+  await Promise.all(
+    [
+      "app/page.tsx",
+      "features/workspace/workspace.tsx",
+      "features/rooms/room-lobby.tsx",
+      "features/rooms/room-app.tsx",
+      "features/rooms/invitation.ts",
+      "features/rooms/api.ts",
+      "features/invites/client.ts",
+      "features/auth/auth-screen.tsx",
+      "features/auth/session.ts",
+      "features/auth/use-auth-session.ts",
+    ].map(read),
+  )
+).join("\n");
+const persistence = await read("lib/room-persistence.ts");
+const updateApi = await read("lib/room-update-api.ts");
 const css = await readFile(
   new URL("../app/globals.css", import.meta.url),
   "utf8",
@@ -37,10 +52,12 @@ const emailTemplate = await readFile(
   new URL("../supabase/email-template.html", import.meta.url),
   "utf8",
 );
-const inviteRoute = await readFile(
-  new URL("../app/api/invites/email/route.ts", import.meta.url),
-  "utf8",
-);
+const inviteRoute =
+  (await read("features/invites/server.ts")) +
+  (await readFile(
+    new URL("../app/api/invites/email/route.ts", import.meta.url),
+    "utf8",
+  ));
 const websocketServer = await readFile(
   new URL("../sync-server/server.mjs", import.meta.url),
   "utf8",
@@ -127,11 +144,14 @@ const checks = [
     "Yjs guide",
     yjsGuide.includes("Supabase Realtime") && yjsGuide.includes("Postgres"),
   ],
-  ["Vercel health API", healthRoute.includes("NextResponse.json")],
+  ["Vercel health API", healthRoute.includes("Response.json")],
   [
-    "Room persistence API",
+    "retired API and durable persistence",
     roomRoute.includes("export async function PUT") &&
-      roomRoute.includes("upsert"),
+      roomRoute.includes("410") &&
+      persistence.includes("this.append(") &&
+      updateApi.includes("/updates") &&
+      yjsRoom.includes("roomUpdateAppender(supabase)"),
   ],
   [
     "live changelog",

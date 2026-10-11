@@ -42,6 +42,9 @@ create table if not exists public.room_invites (
   created_at timestamptz not null default now()
 );
 
+create index if not exists room_invites_sender_created_idx
+  on public.room_invites (invited_by, created_at desc);
+
 create index if not exists room_changelog_room_created_idx
   on public.room_changelog (room_id, created_at desc);
 
@@ -275,6 +278,7 @@ as $$
 declare
   raw_token text := encode(gen_random_bytes(24), 'hex');
   invite_email text := lower(trim(p_email));
+  invite_id uuid := gen_random_uuid();
 begin
   if not public.is_room_member(p_room_id) then
     raise exception 'You are not a member of this room';
@@ -282,11 +286,16 @@ begin
   if invite_email is null or length(invite_email) > 254 or invite_email !~ '^[^@[:space:]]+@[^@[:space:]]+[.][^@[:space:]]+$' then
     raise exception 'Enter a valid email address';
   end if;
-  insert into public.room_invites (room_id, email, token_hash, invited_by)
-  values (p_room_id, invite_email, encode(digest(raw_token, 'sha256'), 'hex'), auth.uid());
-  insert into public.room_changelog (room_id, user_id, action, details)
-  values (p_room_id, auth.uid(), 'invite_sent', jsonb_build_object('email', invite_email));
-  return jsonb_build_object('room_id', p_room_id, 'email', invite_email, 'token', raw_token);
+  perform pg_advisory_xact_lock(hashtext('syncroom-invite:' || auth.uid()::text));
+  if (select count(*) from public.room_invites where invited_by = auth.uid()
+      and created_at > now() - interval '1 minute') >= 20
+    or (select count(*) from public.room_invites where invited_by = auth.uid()
+      and created_at > now() - interval '1 hour') >= 100 then
+    raise exception 'Too many invitations' using errcode = 'P4290';
+  end if;
+  insert into public.room_invites (id, room_id, email, token_hash, invited_by)
+  values (invite_id, p_room_id, invite_email, encode(digest(raw_token, 'sha256'), 'hex'), auth.uid());
+  return jsonb_build_object('id', invite_id, 'room_id', p_room_id, 'email', invite_email, 'token', raw_token);
 end;
 $$;
 
@@ -343,5 +352,74 @@ create policy "room members send broadcasts"
   on realtime.messages for insert to authenticated
   with check (extension = 'broadcast' and realtime.topic() ~ '^room:[a-z0-9]{8}$'
     and public.is_room_member(substring(realtime.topic() from 6)));
+
+-- Immutable deltas preserve concurrent CRDT histories; snapshots are legacy seeds.
+create table if not exists public.yjs_updates (
+  sequence bigint generated always as identity unique,
+  id uuid primary key,
+  room text not null references public.rooms(id) on delete cascade,
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  state text not null check (octet_length(state) between 1 and 2097152),
+  created_at timestamptz not null default now()
+);
+create index if not exists yjs_updates_room_sequence_idx on public.yjs_updates(room, sequence);
+alter table public.yjs_updates enable row level security;
+grant select on public.yjs_updates to authenticated;
+drop policy if exists "members read room updates" on public.yjs_updates;
+create policy "members read room updates" on public.yjs_updates for select to authenticated
+  using (public.is_room_member(room));
+
+-- Existing state remains readable, but old clients must not overwrite its seed.
+drop policy if exists "members can write document state" on public.yjs_documents;
+drop policy if exists "members can update document state" on public.yjs_documents;
+
+alter table public.yjs_updates alter column user_id drop not null;
+alter table public.yjs_updates drop constraint if exists yjs_updates_user_id_fkey;
+alter table public.yjs_updates add constraint yjs_updates_user_id_fkey
+  foreign key (user_id) references auth.users(id) on delete set null;
+
+-- Only the trusted server validates Yjs wire data and supplies the verified user.
+-- Browser keys cannot append directly, even when the caller is a room member.
+drop function if exists public.append_room_update(uuid, text, text);
+revoke insert on public.yjs_updates from public, anon, authenticated;
+revoke usage on sequence public.yjs_updates_sequence_seq from public, anon, authenticated;
+drop policy if exists "members append room updates" on public.yjs_updates;
+
+create or replace function public.append_room_update(
+  p_id uuid, p_room text, p_state text, p_user_id uuid
+) returns void language plpgsql security definer
+set search_path = public, auth, extensions
+as $$
+declare
+  existing public.yjs_updates%rowtype;
+begin
+  if p_id is null or p_user_id is null or p_room is null or p_state is null then
+    raise exception 'Update id, room, state and verified user are required';
+  end if;
+  if not exists (
+    select 1 from public.room_members m join auth.users u on u.id = m.user_id
+    where m.room_id = p_room and m.user_id = p_user_id
+  ) then raise exception 'You are not a member of this room' using errcode = '42501'; end if;
+  if octet_length(p_state) not between 1 and 2097152
+     or p_state !~ '^([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$'
+     or replace(encode(decode(p_state, 'base64'), 'base64'), E'\n', '') <> p_state then
+    raise exception 'Update must be bounded canonical base64';
+  end if;
+  -- The server additionally decodes and validates the Yjs update before this RPC.
+  perform pg_advisory_xact_lock(hashtext('syncroom-update:' || p_room));
+  insert into public.yjs_updates (id, room, user_id, state)
+    values (p_id, p_room, p_user_id, p_state)
+    on conflict (id) do nothing;
+  select * into existing from public.yjs_updates where id = p_id;
+  if existing.room is distinct from p_room
+     or existing.user_id is distinct from p_user_id
+     or existing.state is distinct from p_state then
+    raise exception 'Update id already belongs to different data' using errcode = 'PT409';
+  end if;
+end;
+$$;
+revoke all on function public.append_room_update(uuid, text, text, uuid)
+  from public, anon, authenticated;
+grant execute on function public.append_room_update(uuid, text, text, uuid) to service_role;
 
 notify pgrst, 'reload schema';
