@@ -34,9 +34,7 @@ test("room RPCs enforce credentials, membership, event bounds and role visibilit
       /not a member/,
     );
     await identity(db, member);
-    await db.query("select public.join_room('abcdefgh', $1)", [
-      roomAccess,
-    ]);
+    await db.query("select public.join_room('abcdefgh', $1)", [roomAccess]);
     const snapshot = await db.query<{
       value: { role: string; title: string; changelog: unknown[] };
     }>("select public.get_room_snapshot('abcdefgh') as value");
