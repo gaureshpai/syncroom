@@ -790,9 +790,10 @@ test("brand navigation rechecks peer updates received while a rename is pending"
     ).toBeVisible();
     await signIn(b, "bob@example.com");
     await joinRoom(b, id, room.password);
-    await expect(
-      b.getByText("Saved in Supabase", { exact: true }),
-    ).toBeVisible();
+    await expect(b.getByLabel("Document content")).toHaveValue(
+      "Initial durable text",
+    );
+    await expect(b.getByLabel("Document content")).toBeEnabled();
     db.failures.delayRename = () => rename;
     await a.getByLabel("Project name").fill("Delayed rename");
     await a.locator("a.brand").click();
