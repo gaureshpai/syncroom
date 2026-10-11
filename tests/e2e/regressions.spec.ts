@@ -452,3 +452,96 @@ test("oversized pastes preserve acknowledged text and allow a subsequent save", 
     "A smaller replacement saves successfully 😀",
   );
 });
+
+test("peer updates cannot unlock editing after a failed durable append", async ({
+  browser,
+}) => {
+  const db = backend();
+  const left = await browser.newContext();
+  const right = await browser.newContext();
+  let releaseWrites: () => void = () => {};
+  const queuedWrites = new Promise<void>((resolve) => {
+    releaseWrites = resolve;
+  });
+  try {
+    const a = await left.newPage();
+    const b = await right.newPage();
+    await db.attach(a);
+    await db.attach(b);
+    await signIn(a);
+    await createRoom(a);
+    const [id, room] = [...db.rooms][0];
+    const aliceEditor = a.getByLabel("Document content");
+    await aliceEditor.fill("Acknowledged baseline");
+    await expect(
+      a.getByText("Saved in Supabase", { exact: true }),
+    ).toBeVisible();
+    await signIn(b, "bob@example.com");
+    await joinRoom(b, id, room.password);
+    const bobEditor = b.getByLabel("Document content");
+    await expect(bobEditor).toHaveValue("Acknowledged baseline");
+    await expect(
+      b.getByText("Saved in Supabase", { exact: true }),
+    ).toBeVisible();
+
+    db.failures.writes = 100;
+    let firstWrite = true;
+    db.failures.delayWrite = () => {
+      if (firstWrite) {
+        firstWrite = false;
+        return Promise.resolve();
+      }
+      return queuedWrites;
+    };
+    const durableRows = db.updates.length;
+    await aliceEditor.fill("Alice pending edit");
+    // Flush Alice immediately; hold subsequent writes to keep Bob able to
+    // broadcast while the first failed append remains unresolved.
+    await a
+      .getByRole("button", { name: "Sign out", exact: true })
+      .first()
+      .click();
+    await expect(
+      a.getByText("Persistence unavailable", { exact: true }),
+    ).toBeVisible();
+    await expect(aliceEditor).toBeDisabled();
+    // Bob has not written during the outage, so his editor can still send an update.
+    // Alice must accept that broadcast without treating it as database recovery.
+    await expect(bobEditor).toHaveValue("Alice pending edit");
+    await bobEditor.fill("Alice pending edit; Bob broadcasts during outage");
+    await expect(aliceEditor).toHaveValue(
+      "Alice pending edit; Bob broadcasts during outage",
+    );
+    await expect(aliceEditor).toBeDisabled();
+    await expect(
+      a.getByText("Persistence unavailable", { exact: true }),
+    ).toBeVisible();
+    await expect(a.getByText("Saved in Supabase", { exact: true })).toHaveCount(
+      0,
+    );
+    await expect(
+      a.getByText("Yjs state persisted", { exact: false }),
+    ).toHaveCount(0);
+    expect(db.updates.length).toBe(durableRows);
+
+    db.failures.writes = 0;
+    releaseWrites();
+    await expect(a.getByText("Saved in Supabase", { exact: true })).toBeVisible(
+      { timeout: 15000 },
+    );
+    await expect(aliceEditor).toBeEnabled();
+    await expect(b.getByText("Saved in Supabase", { exact: true })).toBeVisible(
+      { timeout: 15000 },
+    );
+    await right.close();
+    await a.reload();
+    await joinRoom(a, id, room.password);
+    await expect(a.getByLabel("Document content")).toHaveValue(
+      "Alice pending edit; Bob broadcasts during outage",
+    );
+  } finally {
+    releaseWrites();
+    await left.close();
+    await right.close();
+  }
+});

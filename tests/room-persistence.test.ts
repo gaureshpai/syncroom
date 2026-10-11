@@ -1242,3 +1242,52 @@ test("partially overlapping deletion ranges append only unknown intervals and re
     reloaded.destroy();
   }
 });
+
+test("queued and no-op updates do not claim database recovery", async () => {
+  const store = memoryStore();
+  const doc = new Y.Doc(),
+    peer = new Y.Doc();
+  const events: { state: string; recovered: boolean }[] = [];
+  const persistence = new RoomPersistence(
+    "abcdefgh",
+    doc,
+    store.client,
+    (state, recovered) => events.push({ state, recovered }),
+    60000,
+  );
+  try {
+    await persistence.ready;
+    assert.equal(events.at(-1)?.recovered, true);
+    peer.getText("document").insert(0, "peer");
+    const update = Y.encodeStateAsUpdate(peer);
+    // A real broadcast queues data that the following read acknowledges.
+    Y.applyUpdate(doc, update, "remote");
+    assert.deepEqual(events.at(-1), { state: "saving", recovered: false });
+    store.rows.push({
+      id: crypto.randomUUID(),
+      sequence: 1,
+      state: encodeUpdate(update),
+      room: "abcdefgh",
+    });
+    await persistence.pull();
+    store.setReadFail(true);
+    await persistence.pull();
+    assert.deepEqual(events.at(-1), { state: "error", recovered: false });
+    // A queued delta is now durable, but its no-op flush is not evidence
+    // that the subsequent failed read service recovered.
+    await persistence.flush();
+    assert.equal(events.at(-1)?.recovered, false);
+    assert.equal(store.rows.length, 1);
+    store.setReadFail(false);
+    await persistence.pull();
+    assert.equal(events.at(-1)?.recovered, true);
+    doc.getText("document").insert(4, "!");
+    assert.equal(events.at(-1)?.recovered, false);
+    await persistence.flush();
+    assert.deepEqual(events.at(-1), { state: "saved", recovered: true });
+  } finally {
+    await persistence.destroy();
+    doc.destroy();
+    peer.destroy();
+  }
+});

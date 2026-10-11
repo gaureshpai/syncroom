@@ -81,13 +81,20 @@ export function connectToRoom(
   };
   const onProviderError = () => onStatus("error");
   const onMetadataChange = () => onTitle(metadata.get("title") ?? initialTitle);
-  const persistence = new RoomPersistence(roomName, doc, supabase, (state) => {
-    if (disposed) return;
-    persistenceFailed = state === "error";
-    if (state === "ready") hydrate();
-    onSaved(state === "saved");
-    reportStatus();
-  });
+  const persistence = new RoomPersistence(
+    roomName,
+    doc,
+    supabase,
+    (state, recoveryVerified) => {
+      if (disposed) return;
+      // Queuing broadcasts and no-op flushes do not establish database recovery.
+      if (state === "error") persistenceFailed = true;
+      else if (recoveryVerified) persistenceFailed = false;
+      if (state === "ready") hydrate();
+      onSaved(state === "saved" && !persistenceFailed);
+      reportStatus();
+    },
+  );
   doc.on("update", onUpdate);
   metadata.observe(onMetadataChange);
   provider.on("status", onProviderStatus);
