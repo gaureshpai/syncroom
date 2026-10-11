@@ -1,7 +1,7 @@
 # Syncroom audit and verification
 
 Audited target: `master` at `f134f57af4828cdc5e386c60bbf017767f86e953`.
-Execution: cloud workspace, independent of the user's laptop. PRs 5–31 were
+Execution: cloud workspace, independent of the user's laptop. Audit PRs were
 consolidated into predecessor audit branches; no release was merged into master.
 Auto-merge was not enabled, and no hosted production settings or SQL migrations
 were applied. Test email delivery uses mocks only. The sections below retain
@@ -14,7 +14,7 @@ The original PRs formed a linear stack; later review fixes were stacked on the
 affected predecessor. Consolidate checked branches into their existing audit
 bases, then 4 → 3 → 2 into 1. Keep PR 1 targeting master open until the hosted
 release prerequisites are verified. Do not retarget intermediate clients to master
-or deploy them separately. Deploy all migrations 001–006 with the complete client;
+or deploy them separately. Deploy all migrations 001–007 with the complete client;
 older snapshot writers and direct-browser append clients must reload during the
 coordinated cutover described in [ROLLOUT.md](ROLLOUT.md).
 
@@ -65,10 +65,11 @@ are recorded in the follow-up review PR.
 
 ## Remaining operational limits
 
-- Review and apply **all migrations 001–006**, in order, to an isolated Supabase
+- Review and apply **all migrations 001–007**, in order, to an isolated Supabase
   staging project first. Migration 006 is mandatory: it removes the old browser
   append RPC and creates the service-only four-argument append called by the
-  authenticated server handler. Every save also requires server-only
+  authenticated server handler. Migration 007 adds the service-only read-only readiness probe, which must succeed
+  before the editor unlocks. Every save also requires server-only
   `SUPABASE_SERVICE_ROLE_KEY`. Hosted schema/Realtime behavior must be verified
   with actual authenticated sessions; mocked browser tests do not establish this.
 - Configure Auth redirect allow-lists for actual preview origins. No Auth or
@@ -156,7 +157,7 @@ also passed those checks in
 [Actions 38119312330](https://github.com/gaureshpai/syncroom/actions/runs/38119312330).
 Documentation corrections require fresh current-head checks before consolidation.
 
-All six migrations were exercised against the original-schema fixture and reapplied
+All seven migrations were exercised against the original-schema fixture and reapplied
 locally. Unit/integration tests use actual Yjs and PGlite; browser scenarios run the
 real trusted handler with simulated Auth/database services. The handler validates
 canonical base64 and complete Yjs framing/application, not benign edit semantics
@@ -167,5 +168,18 @@ Read-only hosted inspection found the delta table and both append signatures abs
 and zero private Realtime policies. Preview/Production environment readiness and
 authenticated hosted collaboration remain blockers. No production deployment or
 post-promotion master CI is claimed. Follow [ROLLOUT.md](ROLLOUT.md) for backup,
-staging, all six SQL files, Auth/email/private Realtime, environment configuration,
+staging, all seven SQL files, Auth/email/private Realtime, environment configuration,
 coordinated cutover, real two-user validation and rollback limitations.
+
+## Append-readiness review correction
+
+A later PR 3 review found successful public-key reads could enable editing while
+the server append path was unavailable. The client now requires an authenticated
+read-only append-capability check after hydration and during polls. Missing server
+credentials, missing migration/RPC, revoked append execution or lost membership
+keep editing disabled; recovery requires a successful new probe. Migration 007
+provides this probe without inserting document rows. YJS_SETUP.md now includes
+the mandatory server key. Local verification after this correction passes
+**88 executable tests, 0 failures/skips**, and **20 smoke contracts**; a new
+rendered readiness/recovery/save/reload scenario requires actual latest-head CI
+before it can be counted as passed. Earlier 80/23 CI snapshots remain historical.

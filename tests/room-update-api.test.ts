@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { roomUpdateAppender } from "../lib/room-update-api";
+import {
+  roomAppendReadiness,
+  roomUpdateAppender,
+} from "../lib/room-update-api";
 
 const update = { p_id: "immutable-id", p_room: "room1234", p_state: "AQI=" };
 function client(token: string | null, error: unknown = null) {
@@ -73,4 +76,42 @@ test("browser append never acknowledges failed, malformed or missing server conf
     String((await append(update)).error),
     "Error: Update persistence is unavailable",
   );
+});
+
+test("browser readiness authenticates a no-store read without sending document data", async () => {
+  const check = roomAppendReadiness(client("token"), "room1234", (async (
+    url,
+    init,
+  ) => {
+    assert.equal(url, "/api/rooms/room1234/updates");
+    assert.equal(init?.method, "GET");
+    assert.equal(init?.cache, "no-store");
+    assert.equal(init?.body, undefined);
+    assert.equal(
+      new Headers(init?.headers).get("Authorization"),
+      "Bearer token",
+    );
+    return Response.json({ ready: true });
+  }) as typeof fetch);
+  assert.equal((await check()).error, null);
+});
+
+test("browser readiness never treats save acknowledgements or failures as a ready path", async () => {
+  for (const response of [
+    Response.json({ saved: true }),
+    Response.json({ ready: false }),
+    Response.json({ ready: true }, { status: 503 }),
+    new Response("invalid JSON"),
+  ]) {
+    const check = roomAppendReadiness(
+      client("token"),
+      "room1234",
+      (async () => response) as typeof fetch,
+    );
+    assert.ok((await check()).error);
+  }
+  const check = roomAppendReadiness(client(null), "room1234", (async () => {
+    throw new Error("must not fetch");
+  }) as typeof fetch);
+  assert.match(String((await check()).error), /signed-in session/);
 });

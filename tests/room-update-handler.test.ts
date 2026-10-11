@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as Y from "yjs";
-import { createRoomUpdateHandler } from "../lib/room-update-handler";
+import {
+  createRoomUpdateHandler,
+  createRoomUpdateReadinessHandler,
+} from "../lib/room-update-handler";
 
 const id = "11111111-1111-4111-8111-111111111111";
 const userId = "22222222-2222-4222-8222-222222222222";
@@ -258,4 +261,114 @@ test("valid GC structs and skipped clock ranges pass the trusted V1 validator", 
       200,
     );
   doc.destroy();
+});
+
+test("readiness verifies identity and calls only the read-only contract RPC", async () => {
+  const calls: { url: string; init?: RequestInit }[] = [];
+  const handler = createRoomUpdateReadinessHandler({
+    url: "https://project.supabase.co",
+    serviceKey: "server-only-key",
+    fetch: async (input, init) => {
+      calls.push({ url: String(input), init });
+      return Response.json(
+        String(input).includes("/auth/") ? { id: userId } : true,
+      );
+    },
+  });
+  const response = await handler(
+    new Request("https://test", {
+      headers: { Authorization: "Bearer user-access-token" },
+    }),
+    "abcdefgh",
+  );
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { ready: true });
+  assert.equal(response.headers.get("Cache-Control"), "no-store");
+  assert.equal(calls.length, 2);
+  assert.ok(calls[1].url.endsWith("/rpc/check_room_append"));
+  assert.deepEqual(JSON.parse(String(calls[1].init?.body)), {
+    p_room: "abcdefgh",
+    p_user_id: userId,
+  });
+  assert.equal(
+    new Headers(calls[1].init?.headers).get("Authorization"),
+    "Bearer server-only-key",
+  );
+  assert.equal(calls[1].init?.redirect, "error");
+  assert.ok(calls[1].init?.signal);
+});
+test("readiness rejects missing server configuration and invalid sessions before checking storage", async () => {
+  let calls = 0;
+  const fetcher: typeof fetch = async () => {
+    calls++;
+    return Response.json({ message: "private" }, { status: 401 });
+  };
+  assert.equal(
+    (
+      await createRoomUpdateReadinessHandler({ fetch: fetcher })(
+        request({}),
+        "abcdefgh",
+      )
+    ).status,
+    503,
+  );
+  const handler = createRoomUpdateReadinessHandler({
+    url: "https://project.supabase.co",
+    serviceKey: "server-only",
+    fetch: fetcher,
+  });
+  assert.equal((await handler(request({}), "../room")).status, 400);
+  assert.equal(calls, 0);
+  assert.equal((await handler(request({}), "abcdefgh")).status, 401);
+  assert.equal(calls, 1);
+});
+test("readiness never unlocks editing for outsiders, missing RPC, false or malformed results", async () => {
+  for (const [status, result, expected] of [
+    [403, { message: "secret" }, 403],
+    [404, { message: "secret" }, 503],
+    [500, { message: "secret" }, 503],
+    [200, false, 503],
+    [200, null, 503],
+    [200, { ready: true }, 503],
+    [200, "true", 503],
+  ] as const) {
+    const calls: string[] = [];
+    const handler = createRoomUpdateReadinessHandler({
+      url: "https://project.supabase.co",
+      serviceKey: "server-only",
+      fetch: async (input) => {
+        calls.push(String(input));
+        return String(input).includes("/auth/")
+          ? Response.json({ id: userId })
+          : Response.json(result, { status });
+      },
+    });
+    const response = await handler(request({}), "abcdefgh");
+    assert.equal(response.status, expected);
+    assert.equal((await response.text()).includes("secret"), false);
+    assert.ok(
+      calls.every(
+        (url) =>
+          url.endsWith("/auth/v1/user") ||
+          url.endsWith("/rpc/check_room_append"),
+      ),
+    );
+  }
+});
+test("readiness malformed JSON and transport failures fail closed without leaking details", async () => {
+  for (const mode of ["json", "transport"]) {
+    const handler = createRoomUpdateReadinessHandler({
+      url: "https://project.supabase.co",
+      serviceKey: "server-only",
+      fetch: async (input) => {
+        if (String(input).includes("/auth/"))
+          return Response.json({ id: userId });
+        if (mode === "json") return new Response("secret malformed response");
+        throw new Error("secret service token");
+      },
+    });
+    const response = await handler(request({}), "abcdefgh");
+    assert.equal(response.status, 503);
+    assert.equal((await response.text()).includes("secret"), false);
+  }
 });

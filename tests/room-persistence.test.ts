@@ -15,6 +15,9 @@ function makePersistence(
   client: SupabaseClient,
   onState: ConstructorParameters<typeof RoomPersistence>[3],
   delay = 1000,
+  readiness: ConstructorParameters<typeof RoomPersistence>[5] = async () => ({
+    error: null,
+  }),
 ) {
   return new RoomPersistence(
     room,
@@ -22,6 +25,7 @@ function makePersistence(
     client,
     onState,
     (update) => client.rpc("append_room_update", update),
+    readiness,
     delay,
   );
 }
@@ -1306,5 +1310,46 @@ test("queued and no-op updates do not claim database recovery", async () => {
     await persistence.destroy();
     doc.destroy();
     peer.destroy();
+  }
+});
+
+test("successful reads cannot unlock editing before append readiness, and probes recover without writes", async () => {
+  const store = memoryStore();
+  const doc = new Y.Doc();
+  let available = false;
+  const events: { state: string; recovered: boolean }[] = [];
+  const persistence = makePersistence(
+    "abcdefgh",
+    doc,
+    store.client,
+    (state, recovered) => events.push({ state, recovered }),
+    60000,
+    async () => ({ error: available ? null : new Error("append unavailable") }),
+  );
+  try {
+    await persistence.ready;
+    assert.deepEqual(events.at(-1), { state: "error", recovered: false });
+    assert.equal(
+      events.some((event) => event.state === "ready"),
+      false,
+    );
+    assert.equal(store.rows.length, 0);
+    available = true;
+    await persistence.pull();
+    assert.deepEqual(events.at(-1), { state: "ready", recovered: true });
+    assert.equal(store.rows.length, 0);
+    doc.getText("document").insert(0, "Verified write path");
+    await persistence.flush();
+    assert.deepEqual(events.at(-1), { state: "saved", recovered: true });
+    available = false;
+    await persistence.pull();
+    assert.deepEqual(events.at(-1), { state: "error", recovered: false });
+    available = true;
+    await persistence.pull();
+    assert.deepEqual(events.at(-1), { state: "saved", recovered: true });
+    assert.equal(store.rows.length, 1);
+  } finally {
+    await persistence.destroy();
+    doc.destroy();
   }
 });
