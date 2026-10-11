@@ -2,6 +2,7 @@ import * as Y from "yjs";
 import { SupabaseProvider } from "@supabase-labs/y-supabase";
 import { RoomPersistence } from "./room-persistence";
 import { roomRealtimeClient } from "./room-realtime";
+import { roomUpdateAppender } from "./room-update-api";
 import { getSupabaseBrowserClient } from "./supabase";
 
 // Leave ample room below the database's 2 MiB base64 update limit for CRDT
@@ -94,6 +95,7 @@ export function connectToRoom(
       onSaved(state === "saved" && !persistenceFailed);
       reportStatus();
     },
+    roomUpdateAppender(supabase),
   );
   doc.on("update", onUpdate);
   metadata.observe(onMetadataChange);

@@ -96,9 +96,13 @@ test("deleting a member retains the document history they authored", async () =>
     );
     await identity(db, member);
     await db.query("select public.join_room('abcdefgh','password123')");
-    await db.query("select public.append_room_update($1,'abcdefgh','AAA=')", [
-      crypto.randomUUID(),
-    ]);
+    await db.exec("set role service_role");
+    await db.query(
+      "select public.append_room_update($1,'abcdefgh','AAA=',$2)",
+      [crypto.randomUUID(), member],
+    );
+
+    await db.exec("reset role");
     await db.query("delete from auth.users where id=$1", [member]);
     assert.equal(
       (await db.query("select * from public.yjs_updates")).rows.length,

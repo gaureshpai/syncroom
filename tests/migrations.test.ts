@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import { test } from "node:test";
-import { database, identity, owner } from "./database";
+import { database, identity, member, owner } from "./database";
 
 test("reviewed migrations upgrade the original schema and can be reapplied", async () => {
   const db = await database(
@@ -27,9 +27,13 @@ test("reviewed migrations upgrade the original schema and can be reapplied", asy
       db.query("select public.join_room('abcdefgh', null)"),
       /incorrect/,
     );
-    await db.query("select public.append_room_update($1,'abcdefgh','AAA=')", [
-      crypto.randomUUID(),
-    ]);
+    await db.exec("set role service_role");
+    await db.query(
+      "select public.append_room_update($1,'abcdefgh','AAA=',$2)",
+      [crypto.randomUUID(), owner],
+    );
+
+    await db.exec("reset role");
     assert.equal(
       (await db.query("select * from public.yjs_updates")).rows.length,
       1,
@@ -38,6 +42,101 @@ test("reviewed migrations upgrade the original schema and can be reapplied", asy
       "select public.create_room_invite('abcdefgh','member@example.com') as value",
     );
     assert.equal(typeof invite.rows[0].value.id, "string");
+  } finally {
+    await db.close();
+  }
+});
+
+test("trusted appends reject browser writes and bind retries to verified member data", async () => {
+  const db = await database();
+  try {
+    await identity(db, owner);
+    await db.query(
+      "select public.create_room('abcdefgh','Notes','password123')",
+    );
+    await db.query(
+      "select public.create_room('ijklmnop','Other notes','password123')",
+    );
+    await identity(db, member);
+    await db.query("select public.join_room('abcdefgh','password123')");
+    await identity(db, owner);
+    const id = crypto.randomUUID();
+    await db.exec("set role authenticated");
+    await assert.rejects(
+      db.query("select public.append_room_update($1,'abcdefgh','AAA=',$2)", [
+        id,
+        owner,
+      ]),
+      /permission denied/,
+    );
+    await assert.rejects(
+      db.query(
+        "insert into public.yjs_updates(id,room,user_id,state) values($1,'abcdefgh',$2,'AAA=')",
+        [id, owner],
+      ),
+      /permission denied/,
+    );
+    await assert.rejects(
+      db.query("select public.append_room_update($1,'abcdefgh','AAA=')", [id]),
+      /does not exist/,
+    );
+    await db.exec("reset role; set role anon");
+    await assert.rejects(
+      db.query("select public.append_room_update($1,'abcdefgh','AAA=',$2)", [
+        id,
+        owner,
+      ]),
+      /permission denied/,
+    );
+    await db.exec("reset role; set role service_role");
+    const append = (
+      updateId: string,
+      room: string,
+      state: string,
+      user: string,
+    ) =>
+      db.query("select public.append_room_update($1,$2,$3,$4)", [
+        updateId,
+        room,
+        state,
+        user,
+      ]);
+    await assert.rejects(
+      append(id, "abcdefgh", "AAA=", "33333333-3333-4333-8333-333333333333"),
+      { code: "42501", message: /not a member/ },
+    );
+    await assert.rejects(append(id, "abcdefgh", "AAA=", crypto.randomUUID()), {
+      code: "42501",
+      message: /not a member/,
+    });
+    for (const invalid of ["", "%%%", "AAA=\n", "AAB=", "A".repeat(2097156)])
+      await assert.rejects(
+        append(id, "abcdefgh", invalid, owner),
+        /canonical base64/,
+      );
+    await append(id, "abcdefgh", "AAA=", owner);
+    await append(id, "abcdefgh", "AAA=", owner);
+    await assert.rejects(append(id, "abcdefgh", "AAA=", member), {
+      code: "PT409",
+      message: /different data/,
+    });
+    await assert.rejects(append(id, "abcdefgh", "AQE=", owner), {
+      code: "PT409",
+      message: /different data/,
+    });
+    await assert.rejects(append(id, "ijklmnop", "AAA=", owner), {
+      code: "PT409",
+      message: /different data/,
+    });
+    await db.exec("reset role");
+    assert.equal(
+      (await db.query("select * from public.yjs_updates")).rows.length,
+      1,
+    );
+    const old = await db.query<{ old: string | null }>(
+      "select to_regprocedure('public.append_room_update(uuid,text,text)')::text as old",
+    );
+    assert.equal(old.rows[0].old, null);
   } finally {
     await db.close();
   }

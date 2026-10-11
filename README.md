@@ -25,6 +25,7 @@ Copy `.env.example` to `.env.local` and set:
 NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
 NEXT_PUBLIC_SITE_URL=https://your-deployment.vercel.app
 NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=your-publishable-key
+SUPABASE_SERVICE_ROLE_KEY=your-server-only-service-role-key
 ```
 
 Run `pnpm dev` and open `http://localhost:3000`. The SQL setup is in
@@ -40,11 +41,11 @@ For an existing deployment, follow [the ordered migration and rollout runbook](d
 | `NEXT_PUBLIC_SUPABASE_URL` | Yes | Supabase project URL |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Yes | Supabase browser key |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | No | Legacy browser-key fallback |
-| `SUPABASE_SERVICE_ROLE_KEY` | No | Server only key for email invitations |
+| `SUPABASE_SERVICE_ROLE_KEY` | Yes | Server only key for validated document saves and invitations |
 
 The app requires the URL and publishable key. It asks every visitor to sign in before showing room controls; password and email link flows are supported. The app never expects a service role key in the browser.
 
-The editor uses a real Yjs `Y.Doc` and `Y.Text`. `SupabaseProvider` sends CRDT updates over Supabase Realtime WebSockets, and `SupabasePersistence` stores the Yjs state in Postgres. No OnlyOffice license or separate WebSocket server is required.
+The editor uses a real Yjs `Y.Doc` and `Y.Text`. `SupabaseProvider` sends CRDT updates over Supabase Realtime WebSockets, and `RoomPersistence` stores immutable Yjs updates in Postgres through an authenticated server validation route. No OnlyOffice license or separate WebSocket server is required.
 
 ## Vercel backend
 
@@ -52,6 +53,7 @@ The Next.js app includes deployed serverless routes:
 
 | Route | Purpose |
 | --- | --- |
+| `POST /api/rooms/:roomId/updates` | Authenticated, validated immutable Yjs append |
 | `GET /api/health` | Bounded readiness probe; transport remains unverified |
 | `GET /api/rooms/:roomId` | Retired (410); use authenticated Yjs collaboration |
 | `PUT /api/rooms/:roomId` | Retired (410); plain-text writes discard CRDT history |
@@ -60,10 +62,10 @@ The Vercel UI is intentionally not editable until Supabase Realtime and persiste
 
 1. Create a Supabase project.
 2. Run [`supabase/schema.sql`](supabase/schema.sql) in the Supabase SQL editor.
-3. In Vercel project settings, add `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` for Preview and Production.
+3. In Vercel project settings, add `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` and server-only `SUPABASE_SERVICE_ROLE_KEY` for Preview and Production.
 4. Redeploy the project.
 
-`SUPABASE_SERVICE_ROLE_KEY` is read only by the email invitation route and must never be prefixed with `NEXT_PUBLIC_` or committed. The browser uses the public URL and publishable key for Auth, room RPCs, Realtime, and Yjs persistence.
+`SUPABASE_SERVICE_ROLE_KEY` is used only on the server for validated document writes, readiness probing and email invitations; never prefix it with `NEXT_PUBLIC_` or commit it. The browser uses the public key for Auth, membership RPCs, Realtime and update reads. Direct browser appends are forbidden; the server validates Yjs framing and verifies the session before calling the service-only append RPC.
 
 Set Supabase Auth's site URL and redirect allow list to `NEXT_PUBLIC_SITE_URL`.
 The branded magic link template is in [`supabase/email-template.html`](supabase/email-template.html); paste it into Supabase Dashboard → Authentication → Email Templates → Magic Link.

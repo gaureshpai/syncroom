@@ -18,6 +18,7 @@ const page = (
   )
 ).join("\n");
 const persistence = await read("lib/room-persistence.ts");
+const updateApi = await read("lib/room-update-api.ts");
 const css = await readFile(
   new URL("../app/globals.css", import.meta.url),
   "utf8",
@@ -148,7 +149,9 @@ const checks = [
     "retired API and durable persistence",
     roomRoute.includes("export async function PUT") &&
       roomRoute.includes("410") &&
-      persistence.includes("append_room_update"),
+      persistence.includes("this.append(") &&
+      updateApi.includes("/updates") &&
+      yjsRoom.includes("roomUpdateAppender(supabase)"),
   ],
   [
     "live changelog",

@@ -8,7 +8,7 @@ export const outsider = "33333333-3333-4333-8333-333333333333";
 export async function database(schema?: string) {
   const db = new PGlite({ extensions: { pgcrypto } });
   await db.exec(`
-    create role authenticated; create role anon;
+    create role authenticated; create role anon; create role service_role;
     create schema auth;
     create schema realtime;
     create table realtime.messages (extension text);

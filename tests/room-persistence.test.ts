@@ -9,6 +9,23 @@ import {
 } from "../lib/room-persistence";
 import { database, identity, outsider, owner } from "./database";
 
+function makePersistence(
+  room: string,
+  doc: Y.Doc,
+  client: SupabaseClient,
+  onState: ConstructorParameters<typeof RoomPersistence>[3],
+  delay = 1000,
+) {
+  return new RoomPersistence(
+    room,
+    doc,
+    client,
+    onState,
+    (update) => client.rpc("append_room_update", update),
+    delay,
+  );
+}
+
 function memoryStore() {
   const rows: { sequence: number; state: string; id: string; room: string }[] =
     [];
@@ -81,8 +98,8 @@ test("concurrent durable edits survive reload without overwriting each other", a
   const a = new Y.Doc(),
     b = new Y.Doc(),
     reloaded = new Y.Doc();
-  const p1 = new RoomPersistence("abcdefgh", a, store.client, () => {}, 60000);
-  const p2 = new RoomPersistence("abcdefgh", b, store.client, () => {}, 60000);
+  const p1 = makePersistence("abcdefgh", a, store.client, () => {}, 60000);
+  const p2 = makePersistence("abcdefgh", b, store.client, () => {}, 60000);
   try {
     await Promise.all([p1.ready, p2.ready]);
     a.getText("document").insert(0, "Alice");
@@ -114,7 +131,7 @@ test("failed writes remain retryable and only acknowledgements mark saved", asyn
   const store = memoryStore();
   const doc = new Y.Doc();
   const states: string[] = [];
-  const persistence = new RoomPersistence(
+  const persistence = makePersistence(
     "abcdefgh",
     doc,
     store.client,
@@ -150,7 +167,7 @@ test("healthy polls retain acknowledged saves and recover read errors", async ()
   const store = memoryStore();
   const doc = new Y.Doc();
   const states: string[] = [];
-  const persistence = new RoomPersistence(
+  const persistence = makePersistence(
     "abcdefgh",
     doc,
     store.client,
@@ -195,7 +212,7 @@ test("delta loading paginates beyond the database response cap", async () => {
       room: "abcdefgh",
       state: update,
     });
-  const persistence = new RoomPersistence(
+  const persistence = makePersistence(
     "abcdefgh",
     loaded,
     store.client,
@@ -211,21 +228,24 @@ test("delta loading paginates beyond the database response cap", async () => {
   }
 });
 
-test("append RPC rejects outsiders, is idempotent, and exposes read-only histories", async () => {
+test("trusted append is idempotent while browser keys remain read-only", async () => {
   const db = await database();
   try {
     await identity(db, owner);
     await db.query(
       "select public.create_room('abcdefgh', 'Notes', 'password123')",
     );
-    await db.exec("set role authenticated");
     const id = crypto.randomUUID();
-    await db.query("select public.append_room_update($1, 'abcdefgh', 'AAA=')", [
-      id,
-    ]);
-    await db.query("select public.append_room_update($1, 'abcdefgh', 'AAA=')", [
-      id,
-    ]);
+    await db.exec("set role service_role");
+    await db.query(
+      "select public.append_room_update($1, 'abcdefgh', 'AAA=', $2)",
+      [id, owner],
+    );
+    await db.query(
+      "select public.append_room_update($1, 'abcdefgh', 'AAA=', $2)",
+      [id, owner],
+    );
+    await db.exec("reset role; set role authenticated");
     assert.equal(
       (await db.query("select * from public.yjs_updates")).rows.length,
       1,
@@ -237,14 +257,23 @@ test("append RPC rejects outsiders, is idempotent, and exposes read-only histori
       ),
       /permission denied/,
     );
+    await assert.rejects(
+      db.query("select public.append_room_update($1, 'abcdefgh', 'AAA=', $2)", [
+        crypto.randomUUID(),
+        owner,
+      ]),
+      /permission denied/,
+    );
     await identity(db, outsider);
     assert.equal(
       (await db.query("select * from public.yjs_updates")).rows.length,
       0,
     );
+    await db.exec("reset role; set role service_role");
     await assert.rejects(
-      db.query("select public.append_room_update($1, 'abcdefgh', 'AAA=')", [
+      db.query("select public.append_room_update($1, 'abcdefgh', 'AAA=', $2)", [
         crypto.randomUUID(),
+        outsider,
       ]),
       /not a member/,
     );
@@ -257,7 +286,7 @@ test("a successful persistence poll recovers from a transient read failure", asy
   const store = memoryStore(),
     doc = new Y.Doc(),
     states: string[] = [];
-  const persistence = new RoomPersistence("abcdefgh", doc, store.client, (s) =>
+  const persistence = makePersistence("abcdefgh", doc, store.client, (s) =>
     states.push(s),
   );
   try {
@@ -308,7 +337,7 @@ test("early pulls share hydration and replay updates use the provider remote ori
   const states: string[] = [],
     origins: unknown[] = [];
   doc.on("update", (_update, origin) => origins.push(origin));
-  const persistence = new RoomPersistence("abcdefgh", doc, client, (s) =>
+  const persistence = makePersistence("abcdefgh", doc, client, (s) =>
     states.push(s),
   );
   try {
@@ -349,13 +378,7 @@ test("an acknowledged append whose response is lost retries the same id without 
       return result;
     },
   } as unknown as SupabaseClient;
-  const persistence = new RoomPersistence(
-    "abcdefgh",
-    doc,
-    client,
-    () => {},
-    60000,
-  );
+  const persistence = makePersistence("abcdefgh", doc, client, () => {}, 60000);
   try {
     await persistence.ready;
     doc.getText("document").insert(0, "first");
@@ -398,13 +421,7 @@ test("flush waits for the active request and drains edits made during that reque
       return rpc(name, args);
     },
   } as unknown as SupabaseClient;
-  const persistence = new RoomPersistence(
-    "abcdefgh",
-    doc,
-    client,
-    () => {},
-    60000,
-  );
+  const persistence = makePersistence("abcdefgh", doc, client, () => {}, 60000);
   try {
     await persistence.ready;
     doc.getText("document").insert(0, "A");
@@ -438,7 +455,7 @@ test("failed hydration can retry without duplicating the already applied sequenc
     state: encodeUpdate(Y.encodeStateAsUpdate(source)),
   });
   store.setReadFail(true);
-  const persistence = new RoomPersistence("abcdefgh", doc, store.client, (s) =>
+  const persistence = makePersistence("abcdefgh", doc, store.client, (s) =>
     states.push(s),
   );
   try {
@@ -461,7 +478,7 @@ test("acknowledged peer edits include broadcast dependencies whose sender never 
     sender = new Y.Doc(),
     peer = new Y.Doc(),
     reloaded = new Y.Doc();
-  const persistence = new RoomPersistence(
+  const persistence = makePersistence(
     "abcdefgh",
     peer,
     store.client,
@@ -509,7 +526,7 @@ test("broadcast-only changes persist while durable hydration produces no extra a
     room: "abcdefgh",
     state: encodeUpdate(Y.encodeStateAsUpdate(sender)),
   });
-  const persistence = new RoomPersistence(
+  const persistence = makePersistence(
     "abcdefgh",
     peer,
     store.client,
@@ -553,7 +570,7 @@ test("out-of-order broadcast resolved during durable replay remains a dependency
   const vector = Y.encodeStateVector(sender);
   sender.getText("document").insert(4, " Alice");
   const remote = Y.encodeStateAsUpdate(sender, vector);
-  const persistence = new RoomPersistence(
+  const persistence = makePersistence(
     "abcdefgh",
     peer,
     store.client,
@@ -624,7 +641,7 @@ test("rapid near-limit replacements persist under the strict append payload cap"
   const store = cappedStore(),
     doc = new Y.Doc(),
     reloaded = new Y.Doc();
-  const persistence = new RoomPersistence(
+  const persistence = makePersistence(
     "abcdefgh",
     doc,
     store.client,
@@ -661,7 +678,7 @@ test("large concurrent peer state persists as bounded appends and reloads exactl
     doc = new Y.Doc(),
     reloaded = new Y.Doc();
   const senders = Array.from({ length: 9 }, () => new Y.Doc());
-  const persistence = new RoomPersistence(
+  const persistence = makePersistence(
     "abcdefgh",
     doc,
     store.client,
@@ -704,7 +721,7 @@ test("destroy drains later edits after an initial failed append retries successf
   const store = memoryStore(),
     doc = new Y.Doc(),
     reloaded = new Y.Doc();
-  const persistence = new RoomPersistence(
+  const persistence = makePersistence(
     "abcdefgh",
     doc,
     store.client,
@@ -736,7 +753,7 @@ test("one oversized aggregate broadcast partitions clients into bounded durable 
     doc = new Y.Doc(),
     reloaded = new Y.Doc();
   const senders = Array.from({ length: 9 }, () => new Y.Doc());
-  const persistence = new RoomPersistence(
+  const persistence = makePersistence(
     "abcdefgh",
     doc,
     store.client,
@@ -773,7 +790,7 @@ test("bounded client partitions acknowledge unresolved dependencies without losi
     doc = new Y.Doc(),
     reloaded = new Y.Doc();
   const senders = Array.from({ length: 9 }, () => new Y.Doc());
-  const persistence = new RoomPersistence(
+  const persistence = makePersistence(
     "abcdefgh",
     doc,
     store.client,
@@ -832,7 +849,7 @@ test("fully acknowledged oversized aggregate requires no final no-op RPC to perm
     doc = new Y.Doc(),
     reloaded = new Y.Doc();
   const senders = Array.from({ length: 9 }, () => new Y.Doc());
-  const persistence = new RoomPersistence(
+  const persistence = makePersistence(
     "abcdefgh",
     doc,
     store.client,
@@ -887,7 +904,7 @@ test("duplicate already durable broadcast does not require an empty append", asy
     room: "abcdefgh",
     state: encodeUpdate(update),
   });
-  const persistence = new RoomPersistence(
+  const persistence = makePersistence(
     "abcdefgh",
     doc,
     store.client,
@@ -913,7 +930,7 @@ test("a pending broadcast acknowledged by another peer before flush needs no emp
   const store = cappedStore(true),
     doc = new Y.Doc(),
     source = new Y.Doc();
-  const persistence = new RoomPersistence(
+  const persistence = makePersistence(
     "abcdefgh",
     doc,
     store.client,
@@ -950,7 +967,7 @@ test("oversized unresolved broadcast persists bounded client suffixes before pre
     doc = new Y.Doc(),
     reloaded = new Y.Doc();
   const senders = Array.from({ length: 9 }, () => new Y.Doc());
-  const persistence = new RoomPersistence(
+  const persistence = makePersistence(
     "abcdefgh",
     doc,
     store.client,
@@ -1031,7 +1048,7 @@ test("deletion-only broadcast persists before its missing insertion arrives", as
     source = new Y.Doc(),
     doc = new Y.Doc(),
     reloaded = new Y.Doc();
-  const persistence = new RoomPersistence(
+  const persistence = makePersistence(
     "abcdefgh",
     doc,
     store.client,
@@ -1089,7 +1106,7 @@ test("near-limit deletion sets and individually bounded structs persist in separ
     source = new Y.Doc(),
     doc = new Y.Doc(),
     reloaded = new Y.Doc();
-  const persistence = new RoomPersistence(
+  const persistence = makePersistence(
     "abcdefgh",
     doc,
     store.client,
@@ -1176,7 +1193,7 @@ test("partially overlapping deletion ranges append only unknown intervals and re
     source = new Y.Doc(),
     doc = new Y.Doc(),
     reloaded = new Y.Doc();
-  const persistence = new RoomPersistence(
+  const persistence = makePersistence(
     "abcdefgh",
     doc,
     store.client,
@@ -1248,7 +1265,7 @@ test("queued and no-op updates do not claim database recovery", async () => {
   const doc = new Y.Doc(),
     peer = new Y.Doc();
   const events: { state: string; recovered: boolean }[] = [];
-  const persistence = new RoomPersistence(
+  const persistence = makePersistence(
     "abcdefgh",
     doc,
     store.client,
