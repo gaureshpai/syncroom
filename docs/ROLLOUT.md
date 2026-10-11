@@ -103,6 +103,8 @@ Do not test member isolation solely through an administrator/service-role connec
 
 In Supabase Auth:
 
+- Enable the Email provider and **Confirm Email**, and verify a new staging signup must confirm mailbox ownership before signing in. Addressed invitations rely on the authenticated account email; disabling confirmation implicitly confirms addresses without proving ownership. Review existing accounts created while confirmation was disabled before trusting those addresses. See [Supabase general configuration](https://supabase.com/docs/guides/auth/general-configuration).
+
 - Set Site URL to the exact verified production app origin. Repository documentation currently names `https://syncroom-omega.vercel.app`; confirm it against actual deployment metadata before using it.
 - Allow the production root redirect and only the development/preview roots you actually use. Magic links, recovery and invite links redirect to `/`; invitation links include `inviteToken`. Test that Auth preserves this query parameter. Preview browser callbacks use the browser origin; the server invitation path uses `VERCEL_URL` in Preview or `NEXT_PUBLIC_SITE_URL` elsewhere.
 - Use a narrowly scoped preview redirect policy or explicit preview URLs. Do not use an unrestricted global wildcard. Add `http://localhost:3000/` only when local development is needed.
@@ -168,8 +170,9 @@ by client where necessary. Saved is reported only after all accepted state is
 acknowledged, including dependency partitions.
 Stored ranges are tracked separately from contiguous state vectors, so unrelated
 edits do not reappend already durable clients with missing predecessors.
-Large deletion data is stored separately from client shards, and already stored
-deletion sets are omitted when only new struct content needs acknowledgement.
+Large deletion data is stored separately from client shards. Already stored
+deletion intervals are subtracted from both new-content and new-deletion batches,
+including partially overlapping ranges.
 A single client's indivisible history or a deletion set above this limit still
 requires a reviewed compaction
 procedure; no compaction tool is supplied. Such a payload is not sent repeatedly
