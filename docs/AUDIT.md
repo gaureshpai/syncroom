@@ -222,3 +222,20 @@ details as absent display metadata; all other validation remains strict. Actual
 PostgreSQL JSON rows and decoder regressions verify this compatibility without
 mutating historical production data. New browser scenarios require current-head
 CI before they can be counted as passed.
+
+### Follow-up 35: native unload and edit-activity drain
+
+Two subsequent Codex findings concern closing a tab with accepted pending writes
+and leaving before the edit-activity debounce expires. The connection exposes its
+actual persistence queue state, and the hook conditionally registers a native
+beforeunload warning while writes remain unacknowledged. Clean and merely
+hydrated rooms do not acquire the warning. Browser tests cancel native tab close
+for pending document and title writes, then verify closure after acknowledgement.
+Guarded room leave and signout explicitly drain the latest pending edit event and
+wait for any already-started event. Failed events retain their payload for retry;
+snapshot refresh failures do not resubmit acknowledged events. Four additional
+UI regressions exercise these activity transitions. These new browser cases are
+pending actual current-head CI verification; local type/lint checks alone do not
+establish browser success. Activity logging is not exactly-once across ambiguous
+network failures. A user who confirms the browser warning or forcibly terminates
+the process can still discard pending work; no durable offline queue is supplied.

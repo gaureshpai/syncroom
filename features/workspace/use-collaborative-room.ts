@@ -15,6 +15,21 @@ export function useCollaborativeRoom(roomId: string, initialTitle: string) {
   useEffect(() => {
     let active = true;
     let connection: RoomConnection | undefined;
+    let guardingUnload = false;
+    let guardRefresh: ReturnType<typeof setTimeout> | undefined;
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      if (!connection?.hasPendingWrites) return;
+      event.preventDefault();
+      event.returnValue = "Unsaved changes";
+    };
+    const updateUnloadGuard = () => {
+      if (!active) return;
+      const pending = Boolean(connection?.hasPendingWrites);
+      if (pending === guardingUnload) return;
+      guardingUnload = pending;
+      if (pending) window.addEventListener("beforeunload", beforeUnload);
+      else window.removeEventListener("beforeunload", beforeUnload);
+    };
     setContent("");
     setTitleDraft(seed.current.title);
     setSaved(false);
@@ -39,16 +54,25 @@ export function useCollaborativeRoom(roomId: string, initialTitle: string) {
             }
           },
           (value) => {
-            if (active) setSaved(value);
+            if (!active) return;
+            setSaved(value);
+            updateUnloadGuard();
+            // The acknowledgement callback runs before flush clears its
+            // in-flight promise. Recheck once that promise has settled.
+            if (guardRefresh) clearTimeout(guardRefresh);
+            guardRefresh = setTimeout(updateUnloadGuard, 0);
           },
         );
         roomRef.current = connection;
+        updateUnloadGuard();
       })
       .catch(() => {
         if (active) setRoomStatus("error");
       });
     return () => {
       active = false;
+      if (guardRefresh) clearTimeout(guardRefresh);
+      window.removeEventListener("beforeunload", beforeUnload);
       roomRef.current = null;
       void connection?.disconnect();
     };
