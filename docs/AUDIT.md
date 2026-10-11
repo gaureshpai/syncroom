@@ -206,3 +206,19 @@ uses parameterized queries. Consolidation removes the flagged historical commit
 from the active release ancestry while retaining the complete tested source tree
 and existing PR audit links. Fresh checks are required on the replacement head;
 the failing security check was not ignored or marked successful manually.
+
+## Leave and historical changelog review corrections
+
+PR 2 review found that the brand link could unload a pending save, and legacy
+non-object changelog details could prevent upgraded rooms from opening. Brand
+navigation now uses the same acknowledged document/rename drain as signout and
+retains the authenticated session. Failed writes or rename recording keep the
+room open for retry. A second acknowledged flush covers peer updates received
+while the rename queue drains. Modified primary clicks retain native browser
+navigation; only ordinary activation leaves the current room. Five rendered
+regressions exercise these transitions.
+The snapshot decoder retains historical events while treating array/scalar/null
+details as absent display metadata; all other validation remains strict. Actual
+PostgreSQL JSON rows and decoder regressions verify this compatibility without
+mutating historical production data. New browser scenarios require current-head
+CI before they can be counted as passed.

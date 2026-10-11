@@ -600,7 +600,7 @@ test("malformed durable room metadata cannot crash the UI and a valid rename rec
       "base64",
     ),
     room: id,
-    id: "malformed-title-regression",
+    id: crypto.randomUUID(),
   });
   remote.destroy();
   const poll = await page.waitForResponse(
@@ -635,4 +635,237 @@ test("malformed durable room metadata cannot crash the UI and a valid rename rec
     "Valid rename after malformed metadata",
   );
   expect(errors).toEqual([]);
+});
+
+test("brand navigation waits for document and rename acknowledgement without signing out", async ({
+  page,
+}) => {
+  const db = backend();
+  await db.attach(page);
+  await signIn(page);
+  await createRoom(page);
+  await expect(
+    page.getByText("Saved in Supabase", { exact: true }),
+  ).toBeVisible();
+  const [id, room] = [...db.rooms][0];
+  let releaseWrite: () => void = () => {};
+  let releaseRename: () => void = () => {};
+  const write = new Promise<void>((resolve) => {
+    releaseWrite = resolve;
+  });
+  const rename = new Promise<void>((resolve) => {
+    releaseRename = resolve;
+  });
+  db.failures.delayWrite = () => write;
+  db.failures.delayRename = () => rename;
+  try {
+    await page
+      .getByLabel("Document content")
+      .fill("Saved before leaving through the brand");
+    await page.getByLabel("Project name").fill("Rename before leaving");
+    // Clicking the brand also blurs the title, queuing its rename.
+    await page.locator("a.brand").click();
+    await expect.poll(() => db.failures.startedWrites).toBeGreaterThan(0);
+    await expect.poll(() => db.failures.startedRenames).toBe(1);
+    await expect(page.getByLabel("Document content")).toHaveValue(
+      "Saved before leaving through the brand",
+    );
+    await expect(page.getByLabel("Document content")).toBeDisabled();
+    releaseWrite();
+    await expect(
+      page.getByText("Saved in Supabase", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByLabel("Document content")).toBeVisible();
+    releaseRename();
+    await expect(
+      page.getByRole("button", { name: "Create private room" }),
+    ).toBeVisible();
+    expect(db.failures.logoutRequests).toBe(0);
+    await joinRoom(page, id, room.password);
+    await expect(page.getByLabel("Document content")).toHaveValue(
+      "Saved before leaving through the brand",
+    );
+    await expect(page.getByLabel("Project name")).toHaveValue(
+      "Rename before leaving",
+    );
+  } finally {
+    releaseWrite();
+    releaseRename();
+  }
+});
+
+test("brand navigation stays in the room after a failed save and supports an acknowledged retry", async ({
+  page,
+}) => {
+  const db = backend();
+  await db.attach(page);
+  await signIn(page);
+  await createRoom(page);
+  await expect(
+    page.getByText("Saved in Supabase", { exact: true }),
+  ).toBeVisible();
+  const [id, room] = [...db.rooms][0];
+  db.failures.writes = 100;
+  await page
+    .getByLabel("Document content")
+    .fill("Keep unsaved text when leaving fails");
+  await page.locator("a.brand").click();
+  await expect(page.locator("p[role=alert]")).toContainText(
+    "Retry before leaving the room",
+  );
+  await expect(page.getByLabel("Document content")).toHaveValue(
+    "Keep unsaved text when leaving fails",
+  );
+  await expect(page.locator("a.brand")).toHaveAttribute(
+    "aria-disabled",
+    "false",
+  );
+  expect(db.failures.logoutRequests).toBe(0);
+  db.failures.writes = 0;
+  await page.locator("a.brand").click();
+  await expect(
+    page.getByRole("button", { name: "Create private room" }),
+  ).toBeVisible();
+  await joinRoom(page, id, room.password);
+  await expect(page.getByLabel("Document content")).toHaveValue(
+    "Keep unsaved text when leaving fails",
+  );
+  expect(db.failures.logoutRequests).toBe(0);
+});
+
+test("a failed rename blocks brand navigation until its retry is recorded", async ({
+  page,
+}) => {
+  const db = backend();
+  await db.attach(page);
+  await signIn(page);
+  await createRoom(page);
+  await expect(
+    page.getByText("Saved in Supabase", { exact: true }),
+  ).toBeVisible();
+  const [id, room] = [...db.rooms][0];
+  db.failures.renames = 1;
+  await page.getByLabel("Project name").fill("Retry this room title");
+  await page.locator("a.brand").click();
+  await expect(page.locator("p[role=alert]")).toContainText(
+    "Retry the rename before leaving the room",
+  );
+  await expect(page.getByLabel("Project name")).toBeEnabled();
+  await page.getByLabel("Project name").press("Enter");
+  await expect
+    .poll(() => db.rooms.get(id)?.title)
+    .toBe("Retry this room title");
+  await page.locator("a.brand").click();
+  await expect(
+    page.getByRole("button", { name: "Create private room" }),
+  ).toBeVisible();
+  await joinRoom(page, id, room.password);
+  await expect(page.getByLabel("Project name")).toHaveValue(
+    "Retry this room title",
+  );
+  expect(db.failures.logoutRequests).toBe(0);
+});
+
+test("brand navigation rechecks peer updates received while a rename is pending", async ({
+  browser,
+}) => {
+  const db = backend();
+  const left = await browser.newContext();
+  const right = await browser.newContext();
+  let releaseRename: () => void = () => {};
+  const rename = new Promise<void>((resolve) => {
+    releaseRename = resolve;
+  });
+  try {
+    const a = await left.newPage();
+    const b = await right.newPage();
+    await db.attach(a);
+    await db.attach(b);
+    await signIn(a);
+    await createRoom(a);
+    const [id, room] = [...db.rooms][0];
+    await a.getByLabel("Document content").fill("Initial durable text");
+    await expect(
+      a.getByText("Saved in Supabase", { exact: true }),
+    ).toBeVisible();
+    await signIn(b, "bob@example.com");
+    await joinRoom(b, id, room.password);
+    await expect(b.getByLabel("Document content")).toHaveValue(
+      "Initial durable text",
+    );
+    await expect(b.getByLabel("Document content")).toBeEnabled();
+    db.failures.delayRename = () => rename;
+    await a.getByLabel("Project name").fill("Delayed rename");
+    await a.locator("a.brand").click();
+    await expect.poll(() => db.failures.startedRenames).toBe(1);
+    // The first flush has completed, but the leave action is waiting for SQL.
+    await expect(
+      a.getByText("Saved in Supabase", { exact: true }),
+    ).toBeVisible();
+    await expect(a.getByLabel("Document content")).toBeDisabled();
+    db.failures.writes = 100;
+    await b
+      .getByLabel("Document content")
+      .fill("Peer edit received during the delayed rename");
+    await expect(a.getByLabel("Document content")).toHaveValue(
+      "Peer edit received during the delayed rename",
+    );
+    releaseRename();
+    await expect(a.locator("p[role=alert]")).toContainText(
+      "Retry before leaving the room",
+    );
+    await expect(a.getByLabel("Document content")).toHaveValue(
+      "Peer edit received during the delayed rename",
+    );
+    expect(db.failures.logoutRequests).toBe(0);
+    db.failures.writes = 0;
+    await a.locator("a.brand").click();
+    await expect(
+      a.getByRole("button", { name: "Create private room" }),
+    ).toBeVisible();
+    await right.close();
+    await a.reload();
+    await joinRoom(a, id, room.password);
+    await expect(a.getByLabel("Document content")).toHaveValue(
+      "Peer edit received during the delayed rename",
+    );
+    await expect(a.getByLabel("Project name")).toHaveValue("Delayed rename");
+  } finally {
+    releaseRename();
+    await left.close();
+    await right.close();
+  }
+});
+
+test("modified brand activation opens another tab without leaving the current room", async ({
+  page,
+}) => {
+  const db = backend();
+  await db.attach(page);
+  await signIn(page);
+  await createRoom(page);
+  await expect(
+    page.getByText("Saved in Supabase", { exact: true }),
+  ).toBeVisible();
+  const editor = page.getByLabel("Document content");
+  await editor.fill("Keep this room open on modified navigation");
+  // Native modified-click tabs may have no opener and emit a context page
+  // event instead of the source page's popup event.
+  const opened = page.context().waitForEvent("page");
+  await page.locator("a.brand").click({ modifiers: ["Control"] });
+  const popup = await opened;
+  try {
+    await expect(editor).toHaveValue(
+      "Keep this room open on modified navigation",
+    );
+    await expect(editor).toBeEnabled();
+    await expect(page.locator("a.brand")).toHaveAttribute(
+      "aria-disabled",
+      "false",
+    );
+    expect(db.failures.logoutRequests).toBe(0);
+    await expect.poll(() => new URL(popup.url()).pathname).toBe("/");
+  } finally {
+    await popup.close();
+  }
 });

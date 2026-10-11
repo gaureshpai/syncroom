@@ -22,6 +22,12 @@ function date(value: unknown): string {
     throw new Error("Invalid room timestamp");
   return result;
 }
+function changelogDetails(value: unknown): Record<string, unknown> {
+  // Older record_room_event versions accepted any JSON value. Preserve the
+  // event while treating legacy non-object details as absent display metadata.
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return value as Record<string, unknown>;
+}
 export function parseRoom(value: unknown): Room {
   const row = object(value);
   return { id: string(row.id), title: string(row.title), role: role(row.role) };
@@ -47,7 +53,7 @@ export function parseSnapshot(value: unknown): Snapshot {
         id: string(entry.id),
         email: string(entry.email),
         action: string(entry.action),
-        details: object(entry.details),
+        details: changelogDetails(entry.details),
         created_at: date(entry.created_at),
       };
     }),
