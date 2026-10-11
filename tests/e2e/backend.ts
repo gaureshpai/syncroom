@@ -1,4 +1,5 @@
 import { expect, type Page, type WebSocketRoute } from "@playwright/test";
+import { createRoomUpdateHandler } from "../../lib/room-update-handler";
 
 const now = "2026-10-01T00:00:00Z";
 const aliceId = "11111111-1111-4111-8111-111111111111";
@@ -68,6 +69,65 @@ export function backend() {
   const sockets = new Map<WebSocketRoute, string>();
   async function attach(page: Page) {
     let user = identity();
+    // Run the real trusted handler with simulated Auth/SQL services. Browser
+    // collaboration exercises the server boundary rather than bypassing it.
+    const append = createRoomUpdateHandler({
+      url: "http://127.0.0.1:54321",
+      serviceKey: "test-server-key",
+      fetch: async (input, init) => {
+        const url = new URL(String(input));
+        if (url.pathname === "/auth/v1/user") return Response.json(user);
+        const body = JSON.parse(String(init?.body));
+        if (body.p_user_id !== user.id || !rooms.has(body.p_room))
+          return Response.json(
+            { message: "Membership denied" },
+            { status: 403 },
+          );
+        failures.startedWrites++;
+        if (failures.delayWrite) await failures.delayWrite();
+        if (failures.writes > 0) {
+          failures.writes--;
+          return Response.json(
+            { message: "Persistence temporarily unavailable" },
+            { status: 500 },
+          );
+        }
+        const existing = updates.find((row) => row.id === body.p_id);
+        if (
+          existing &&
+          (existing.room !== body.p_room || existing.state !== body.p_state)
+        )
+          return Response.json(
+            { message: "Conflicting update" },
+            { status: 409 },
+          );
+        if (!existing)
+          updates.push({
+            sequence: updates.length + 1,
+            id: body.p_id,
+            room: body.p_room,
+            state: body.p_state,
+          });
+        return Response.json(null);
+      },
+    });
+    await page.route("**/api/rooms/*/updates", async (route) => {
+      const incoming = route.request();
+      const room = new URL(incoming.url()).pathname.split("/")[3];
+      const response = await append(
+        new Request(incoming.url(), {
+          method: incoming.method(),
+          headers: incoming.headers(),
+          body: incoming.postData(),
+        }),
+        room,
+      );
+      await route.fulfill({
+        status: response.status,
+        headers: Object.fromEntries(response.headers),
+        body: await response.text(),
+      });
+    });
     await page.route("http://127.0.0.1:54321/**", async (route) => {
       const request = route.request();
       const url = new URL(request.url());
@@ -171,20 +231,7 @@ export function backend() {
         });
       }
       if (url.pathname.includes("/rpc/append_room_update")) {
-        failures.startedWrites++;
-        if (failures.delayWrite) await failures.delayWrite();
-        if (failures.writes > 0) {
-          failures.writes--;
-          return reply({ message: "Persistence temporarily unavailable" }, 500);
-        }
-        if (!updates.some((row) => row.id === body.p_id))
-          updates.push({
-            sequence: updates.length + 1,
-            id: body.p_id,
-            room: body.p_room,
-            state: body.p_state,
-          });
-        return reply(null);
+        return reply({ message: "Direct browser appends are forbidden" }, 403);
       }
       if (url.pathname.includes("/rpc/record_room_event")) {
         if (body.p_action === "room_renamed") {

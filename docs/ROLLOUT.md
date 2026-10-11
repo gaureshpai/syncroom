@@ -4,11 +4,11 @@ This runbook describes manual deployment prerequisites. It is not evidence that 
 
 ## Release gate and maintenance window
 
-Do not deploy the audited client to production until all five migrations below and the Auth/Realtime checks are complete. A merge to the Vercel production branch may trigger deployment automatically; inspect the actual Vercel project production branch and Git integration before merging. This repository does not establish the current dashboard setting.
+Do not deploy the audited client to production until all six migrations below and the Auth/Realtime checks are complete. A merge to the Vercel production branch may trigger deployment automatically; inspect the actual Vercel project production branch and Git integration before merging. This repository does not establish the current dashboard setting.
 
-The client now requires a snapshot with a `role` (001), private `room:<id>` broadcast authorization (002), the `yjs_updates` table and `append_room_update` RPC (003), and an invitation reservation containing an `id` (004). Missing prerequisites can lock editing or fail persistence/invitations. A green frontend build or mocked browser suite does not establish these prerequisites.
+The client now requires a snapshot with a `role` (001), private `room:<id>` broadcast authorization (002), the `yjs_updates` table and `append_room_update` RPC (003), an invitation reservation containing an `id` (004), and trusted server-only append authorization (006). Every document save now requires the server-only service-role key and the `/api/rooms/[roomId]/updates` handler; browser RPC writes are intentionally denied. The handler validates the bearer token with Supabase Auth and validates canonical base64/Yjs before writing on behalf of that verified room member. Missing prerequisites can lock editing or fail persistence/invitations. A green frontend build or mocked browser suite does not establish these prerequisites.
 
-Migration 003 removes old `yjs_documents` insert/update policies. Older clients write snapshots and will no longer durably save. New clients read the retained snapshot as a seed and append immutable deltas. This is a coordinated cutover, not a rolling deployment compatible with old editor tabs. Arrange a maintenance window: ask collaborators to stop editing, wait for their old client save acknowledgment, close old tabs, back up, migrate, deploy, and require everyone to reload. Do not allow old and new clients to edit concurrently during the transition; old clients use different Realtime channels as well.
+Migration 003 removes old `yjs_documents` insert/update policies. Older clients write snapshots and will no longer durably save. New clients read the retained snapshot as a seed and append immutable deltas. Migration 006 also retires the three-argument direct browser append RPC; earlier audit preview clients must reload the complete release client. This is a coordinated cutover, not a rolling deployment compatible with old editor tabs. Arrange a maintenance window: ask collaborators to stop editing, wait for their old client save acknowledgment, close old tabs, back up, migrate, deploy, and require everyone to reload. Do not allow old and new clients to edit concurrently during the transition; old clients use different Realtime channels as well.
 
 ## 1. Back up and rehearse
 
@@ -41,6 +41,7 @@ For an **existing** Syncroom database, use these files from the reviewed release
 | 3 | `supabase/migrations/003_append_yjs_updates.sql` | Immutable delta storage and serialized append RPC; old snapshot writes disabled |
 | 4 | `supabase/migrations/004_invite_limits.sql` | Invitation reservation IDs and per-sender rate limits |
 | 5 | `supabase/migrations/005_preserve_member_history.sql` | Retain document deltas when an author account is deleted |
+| 6 | `supabase/migrations/006_trusted_room_updates.sql` | Replace browser append RPC with server-only validated writes and exact retry identity |
 
 For a **new empty** project, run `supabase/schema.sql` instead; it contains the consolidated final schema. Do not treat that file as a substitute for inspecting an existing database upgrade.
 
@@ -52,7 +53,8 @@ for migration in \
   supabase/migrations/002_private_realtime.sql \
   supabase/migrations/003_append_yjs_updates.sql \
   supabase/migrations/004_invite_limits.sql \
-  supabase/migrations/005_preserve_member_history.sql
+  supabase/migrations/005_preserve_member_history.sql \
+  supabase/migrations/006_trusted_room_updates.sql
 do
   psql "$SYNCROOM_DATABASE_URL" -X -v ON_ERROR_STOP=1 --single-transaction -f "$migration" || exit 1
 done
@@ -70,7 +72,8 @@ Run these inspection queries as an administrator:
 
 ```sql
 select to_regclass('public.yjs_updates') as delta_table,
-       to_regprocedure('public.append_room_update(uuid,text,text)') as append_rpc;
+       to_regprocedure('public.append_room_update(uuid,text,text,uuid)') as append_rpc,
+       to_regprocedure('public.append_room_update(uuid,text,text)') as retired_browser_rpc;
 select relname, relrowsecurity
 from pg_class
 where oid in ('public.rooms'::regclass, 'public.yjs_documents'::regclass,
@@ -84,8 +87,12 @@ select has_column_privilege('authenticated','public.rooms','password_hash','SELE
        as password_hash_readable,
        has_table_privilege('authenticated','public.yjs_updates','INSERT')
        as direct_delta_insert,
-       has_function_privilege('authenticated','public.append_room_update(uuid,text,text)','EXECUTE')
-       as append_allowed;
+       has_function_privilege('authenticated','public.append_room_update(uuid,text,text,uuid)','EXECUTE')
+       as browser_append_allowed,
+       has_function_privilege('anon','public.append_room_update(uuid,text,text,uuid)','EXECUTE')
+       as anonymous_append_allowed,
+       has_function_privilege('service_role','public.append_room_update(uuid,text,text,uuid)','EXECUTE')
+       as trusted_append_allowed;
 select pg_get_functiondef('public.create_room_invite(text,text)'::regprocedure);
 select column_name, is_nullable
 from information_schema.columns
@@ -95,7 +102,7 @@ from pg_constraint
 where conrelid='public.yjs_updates'::regclass and conname='yjs_updates_user_id_fkey';
 ```
 
-Expected: delta table/RPC exist; these tables have RLS; snapshot policies include member SELECT but no INSERT/UPDATE; private broadcast SELECT/INSERT policies restrict the topic and membership; password hash read and direct delta insert are false; append execute is true; invitation function returns `id` with the reservation and enforces 20/minute and 100/hour; author column is nullable with `ON DELETE SET NULL`. Inspect **all** existing policies: PostgreSQL permissive policies combine with OR, so unrelated broad policies can defeat intended restrictions. These migrations do not remove arbitrary custom policy names.
+Expected: delta table/RPC exist; these tables have RLS; snapshot policies include member SELECT but no INSERT/UPDATE; private broadcast SELECT/INSERT policies restrict the topic and membership; password hash read and direct delta insert are false; browser and anonymous append execute are false, trusted append execute is true, retired three-argument RPC is absent; invitation function returns `id` with the reservation and enforces 20/minute and 100/hour; author column is nullable with `ON DELETE SET NULL`. Inspect **all** existing policies: PostgreSQL permissive policies combine with OR, so unrelated broad policies can defeat intended restrictions. These migrations do not remove arbitrary custom policy names.
 
 Do not test member isolation solely through an administrator/service-role connection, which bypasses RLS. Use real authenticated non-member and member clients in staging. No full SQL down migration is provided.
 
@@ -119,7 +126,7 @@ In Vercel, verify these variables for **both Preview and Production**, using the
 | `NEXT_PUBLIC_SUPABASE_URL` | Required project URL |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Required browser key; `NEXT_PUBLIC_SUPABASE_ANON_KEY` is a supported legacy fallback |
 | `NEXT_PUBLIC_SITE_URL` | Exact production origin; server email redirects use it outside Preview |
-| `SUPABASE_SERVICE_ROLE_KEY` | Server-only; needed for invitation Auth link generation and database readiness probing |
+| `SUPABASE_SERVICE_ROLE_KEY` | Server-only; required for every document save, invitation Auth link generation and database readiness probing |
 | `RESEND_API_KEY` | Server-only; required for email invitations |
 | `RESEND_FROM_EMAIL` | Verified Resend sender, e.g. `Syncroom <invites@your-verified-domain.com>` |
 
@@ -151,7 +158,7 @@ Use two disposable authorized Auth accounts on the actual deployment:
 4. Rename twice rapidly and reload. Confirm the final title in the UI and snapshot agrees. Switch rooms and identities; confirm no prior room content is displayed for the next identity.
 5. Disconnect/reconnect one browser, then confirm missed edits are recovered. In staging only, simulate failed reads/writes: save errors must remain visible; signout must not discard pending writes; successful retry restores normal interaction.
 6. Send a real invitation, accept with the addressed account, confirm membership, and check wrong-account and reused/expired tokens are rejected. Verify password recovery completion followed by reload does not reopen the recovery form.
-7. Confirm the retired plain-text room routes return 410 and do not change data. Confirm unauthenticated invitation requests fail and no secret values appear in browser bundles or responses.
+7. Confirm the retired plain-text room routes return 410 and do not change data. Confirm direct browser append RPC and table INSERT fail even for members; malformed Yjs, unauthenticated server appends, outsiders and mismatched update UUID retries must fail without durable rows. Confirm unauthenticated invitation requests fail and no secret values appear in browser bundles or responses.
 8. Record actual passing/failing steps, browser versions, domain and commit. If test credentials are unavailable, report authenticated checks as blocked, not passed. Do not use mocked CI results as proof of hosted behavior.
 
 ## Optional WebSocket server
@@ -180,7 +187,7 @@ as an oversized RPC. Accumulated CRDT history still needs operational monitoring
 
 If pre-deployment migration checks fail, retain maintenance mode and do not deploy the new client. Restore the tested backup only through the reviewed recovery procedure, accounting for any writes after the backup.
 
-If the new frontend fails after users have appended deltas, rolling back to the old snapshot-only frontend is unsafe: it neither understands the delta log nor has snapshot write policies. Do not simply re-enable old writes or drop `yjs_updates`. Preserve all snapshot seeds and delta rows, stop editing, and prefer a compatible forward fix. Reconstruct a consistent snapshot from the seed plus every delta with a reviewed Yjs tool in staging before considering any old-client rollback. There is no supplied automated down migration or snapshot conversion tool. A backup restore can lose post-backup edits and must be an explicit recovery decision.
+If the new frontend fails after users have appended deltas, rolling back to the old snapshot-only frontend is unsafe: it neither understands the delta log nor has snapshot write policies. Do not simply re-enable old writes, restore the browser append RPC or drop `yjs_updates`. Rolling back migration 006 reopens the malformed-update attack and older audit clients cannot save against the server-only contract. Preserve all snapshot seeds and delta rows, stop editing, and prefer a compatible forward fix. Reconstruct a consistent snapshot from the seed plus every delta with a reviewed Yjs tool in staging before considering any old-client rollback. There is no supplied automated down migration or snapshot conversion tool. A backup restore can lose post-backup edits and must be an explicit recovery decision.
 
 Migration 005 preserves delta authorship history when an ordinary member account is deleted by setting `yjs_updates.user_id` to null. It does not change the existing `rooms.created_by` foreign key: deleting the room creator account still cascades deletion of that room, its snapshot, delta history, memberships and invitations. Back up and review owned rooms before deleting a creator account; the author-history change does not provide room retention.
 

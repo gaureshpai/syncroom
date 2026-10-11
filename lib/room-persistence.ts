@@ -104,6 +104,11 @@ export type PersistenceState =
   | "saving"
   | "saved"
   | "error";
+export type AppendRoomUpdate = (update: {
+  p_id: string;
+  p_room: string;
+  p_state: string;
+}) => PromiseLike<{ error: unknown }>;
 export function encodeUpdate(update: Uint8Array) {
   const chunks: string[] = [];
   for (let offset = 0; offset < update.length; offset += 8192)
@@ -141,6 +146,7 @@ export class RoomPersistence {
       state: PersistenceState,
       recoveryVerified: boolean,
     ) => void,
+    private append: AppendRoomUpdate,
     private delay = 1000,
   ) {
     doc.on("update", this.onUpdate);
@@ -441,13 +447,13 @@ export class RoomPersistence {
     this.retry = batch;
     this.writing = (async () => {
       try {
-        const { error } = await this.client.rpc("append_room_update", {
+        const { error } = await this.append({
           p_id: batch.id,
           p_room: this.room,
           p_state: batch.state,
         });
         // An ambiguous network success can be retried with the same UUID.
-        if (error && error.code !== "23505") throw error;
+        if (error) throw error;
         Y.applyUpdate(this.durableDoc, decodeUpdate(batch.state));
         this.retry = undefined;
         this.writeFailed = false;
