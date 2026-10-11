@@ -104,6 +104,7 @@ export type PersistenceState =
   | "saving"
   | "saved"
   | "error";
+export type CheckRoomAppend = () => PromiseLike<{ error: unknown }>;
 export type AppendRoomUpdate = (update: {
   p_id: string;
   p_room: string;
@@ -147,6 +148,7 @@ export class RoomPersistence {
       recoveryVerified: boolean,
     ) => void,
     private append: AppendRoomUpdate,
+    private verifyAppend: CheckRoomAppend,
     private delay = 1000,
   ) {
     doc.on("update", this.onUpdate);
@@ -231,6 +233,8 @@ export class RoomPersistence {
       if (this.stopped) return;
       if (data?.state) this.applyDurable(decodeUpdate(data.state));
       await this.readUpdates();
+      const readiness = await this.verifyAppend();
+      if (readiness.error) throw readiness.error;
       if (this.stopped) return;
       this.loaded = true;
       this.emit("ready", true);
@@ -269,6 +273,8 @@ export class RoomPersistence {
       }
       try {
         await this.readUpdates();
+        const readiness = await this.verifyAppend();
+        if (readiness.error) throw readiness.error;
         this.emit(
           this.writeFailed
             ? "error"

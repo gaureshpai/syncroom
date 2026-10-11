@@ -544,3 +544,32 @@ test("peer updates cannot unlock editing after a failed durable append", async (
     await right.close();
   }
 });
+
+test("readable room data stays locked until the trusted append path is ready", async ({
+  page,
+}) => {
+  const db = backend();
+  db.failures.readinessAvailable = false;
+  await db.attach(page);
+  await signIn(page);
+  await page.getByLabel("Room name").fill("Write readiness");
+  await page.getByRole("button", { name: "Create private room" }).click();
+  const editor = page.getByLabel("Document content");
+  await expect(editor).toBeVisible();
+  await expect.poll(() => db.failures.readinessRequests).toBeGreaterThan(0);
+  await expect(editor).toBeDisabled();
+  expect(db.failures.startedWrites).toBe(0);
+  expect(db.updates.length).toBe(0);
+  db.failures.readinessAvailable = true;
+  await expect(editor).toBeEnabled({ timeout: 15000 });
+  await editor.fill("Writes verified before editing");
+  await expect(
+    page.getByText("Saved in Supabase", { exact: true }),
+  ).toBeVisible();
+  const [id, room] = [...db.rooms.entries()][0];
+  await page.reload();
+  await joinRoom(page, id, room.password);
+  await expect(page.getByLabel("Document content")).toHaveValue(
+    "Writes verified before editing",
+  );
+});

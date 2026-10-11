@@ -2,7 +2,8 @@
 
 Syncroom uses Supabase as the free hosted WebSocket and persistence layer. The
 `@supabase-labs/y-supabase` provider uses Supabase Realtime broadcasts for live
-Yjs updates and appends immutable Yjs deltas in Supabase Postgres.
+Yjs updates. The authenticated server validates and appends immutable Yjs deltas
+in Supabase Postgres.
 
 ## Configure Supabase
 
@@ -16,26 +17,32 @@ Yjs updates and appends immutable Yjs deltas in Supabase Postgres.
 NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
 NEXT_PUBLIC_SITE_URL=https://your-deployment.vercel.app
 NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=your-publishable-key
+SUPABASE_SERVICE_ROLE_KEY=your-server-only-service-role-key
 ```
 
 6. Start the app with `pnpm dev`.
 
 The app first requires a Supabase magic link. After sign in, create or join a
 room with its code and password. The editor remains locked until the room is
-authorized and the Realtime provider reports `synced`.
+authorized, the authenticated server append-readiness check succeeds, and the
+Realtime provider reports `synced`. Missing server credentials or SQL keeps editing
+disabled. Existing databases must apply all migrations 001–007 in order; follow
+[the rollout runbook](docs/ROLLOUT.md) for backup, staging and coordinated cutover.
 
 ## Deploy to Vercel
 
-Add the same two public variables to the Vercel project for Preview and
+Add the public URL/key/site URL and server-only service-role key to the Vercel project for Preview and
 Production, then redeploy. No custom WebSocket server URL is needed:
 
 ```env
 NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
+NEXT_PUBLIC_SITE_URL=https://your-deployment.vercel.app
 NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=your-publishable-key
+SUPABASE_SERVICE_ROLE_KEY=your-server-only-service-role-key
 ```
 
 Supabase Realtime is the WebSocket transport. Supabase Postgres is the durable
-document store. Vercel hosts the Next.js UI and health API.
+document store. Vercel hosts the Next.js UI, authenticated append/readiness routes and health API.
 
 ## What is happening in Yjs
 
@@ -45,9 +52,11 @@ document store. Vercel hosts the Next.js UI and health API.
 4. Other clients apply the update to their Y.Doc and converge through CRDT
    rules.
 5. `RoomPersistence` debounces immutable deltas into `public.yjs_updates`.
-   Existing `yjs_documents` rows are read-only seeds. Migration 003 is required
-   on existing deployments; older clients lose write access to the seed table.
-6. A later browser session merges the seed and paged delta log before editing.
+   Existing `yjs_documents` rows are read-only seeds. Apply migrations 001–007
+   to existing deployments: 003 retires snapshot writes, 006 makes appends
+   server-only, and 007 adds a read-only member/append-capability probe.
+6. A later browser session merges the seed and paged delta log and verifies the
+   server write path before editing.
    Acknowledged inserts drive the saved indicator. Ten-second polling repairs
    missed broadcasts. Log retention/compaction remains an operational follow-up.
 
@@ -60,8 +69,11 @@ authorize broadcast traffic. Room
 password verification happens inside security definer RPCs using a bcrypt hash;
 the password hash is never returned to the browser.
 
-The Supabase service role key is not needed by the browser and must never be
-committed or exposed as a `NEXT_PUBLIC_` variable.
+The service-role key is mandatory on the server for every save and readiness
+probe. It is not needed by the browser; never commit it or expose it as a
+`NEXT_PUBLIC_` variable. Both server routes verify the caller with Supabase Auth.
+The readiness probe checks membership and append execution without inserting
+rows; actual saves additionally validate the Yjs payload.
 
 ## Optional self hosted server
 

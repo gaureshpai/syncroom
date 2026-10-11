@@ -1,5 +1,8 @@
 import { expect, type Page, type WebSocketRoute } from "@playwright/test";
-import { createRoomUpdateHandler } from "../../lib/room-update-handler";
+import {
+  createRoomUpdateHandler,
+  createRoomUpdateReadinessHandler,
+} from "../../lib/room-update-handler";
 
 const now = "2026-10-01T00:00:00Z";
 const aliceId = "11111111-1111-4111-8111-111111111111";
@@ -47,6 +50,8 @@ export function backend() {
     id: string;
   }[] = [];
   const failures: {
+    readinessAvailable: boolean;
+    readinessRequests: number;
     renames: number;
     startedRenames: number;
     writes: number;
@@ -58,6 +63,8 @@ export function backend() {
     delayRename?: () => Promise<void>;
     delaySnapshot?: () => Promise<void>;
   } = {
+    readinessAvailable: true,
+    readinessRequests: 0,
     renames: 0,
     startedRenames: 0,
     writes: 0,
@@ -71,10 +78,10 @@ export function backend() {
     let user = identity();
     // Run the real trusted handler with simulated Auth/SQL services. Browser
     // collaboration exercises the server boundary rather than bypassing it.
-    const append = createRoomUpdateHandler({
+    const dependencies = {
       url: "http://127.0.0.1:54321",
       serviceKey: "test-server-key",
-      fetch: async (input, init) => {
+      fetch: (async (input, init) => {
         const url = new URL(String(input));
         if (url.pathname === "/auth/v1/user") return Response.json(user);
         const body = JSON.parse(String(init?.body));
@@ -83,6 +90,10 @@ export function backend() {
             { message: "Membership denied" },
             { status: 403 },
           );
+        if (url.pathname === "/rest/v1/rpc/check_room_append") {
+          failures.readinessRequests++;
+          return Response.json(failures.readinessAvailable);
+        }
         failures.startedWrites++;
         if (failures.delayWrite) await failures.delayWrite();
         if (failures.writes > 0) {
@@ -109,12 +120,14 @@ export function backend() {
             state: body.p_state,
           });
         return Response.json(null);
-      },
-    });
+      }) as typeof fetch,
+    };
+    const append = createRoomUpdateHandler(dependencies);
+    const readiness = createRoomUpdateReadinessHandler(dependencies);
     await page.route("**/api/rooms/*/updates", async (route) => {
       const incoming = route.request();
       const room = new URL(incoming.url()).pathname.split("/")[3];
-      const response = await append(
+      const response = await (incoming.method() === "GET" ? readiness : append)(
         new Request(incoming.url(), {
           method: incoming.method(),
           headers: incoming.headers(),

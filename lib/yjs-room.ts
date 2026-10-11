@@ -2,7 +2,7 @@ import * as Y from "yjs";
 import { SupabaseProvider } from "@supabase-labs/y-supabase";
 import { RoomPersistence } from "./room-persistence";
 import { roomRealtimeClient } from "./room-realtime";
-import { roomUpdateAppender } from "./room-update-api";
+import { roomAppendReadiness, roomUpdateAppender } from "./room-update-api";
 import { getSupabaseBrowserClient } from "./supabase";
 
 // Leave ample room below the database's 2 MiB base64 update limit for CRDT
@@ -91,11 +91,12 @@ export function connectToRoom(
       // Queuing broadcasts and no-op flushes do not establish database recovery.
       if (state === "error") persistenceFailed = true;
       else if (recoveryVerified) persistenceFailed = false;
-      if (state === "ready") hydrate();
+      if (state === "ready" && recoveryVerified) hydrate();
       onSaved(state === "saved" && !persistenceFailed);
       reportStatus();
     },
     roomUpdateAppender(supabase),
+    roomAppendReadiness(supabase, roomName),
   );
   doc.on("update", onUpdate);
   metadata.observe(onMetadataChange);

@@ -53,12 +53,13 @@ The Next.js app includes deployed serverless routes:
 
 | Route | Purpose |
 | --- | --- |
+| `GET /api/rooms/:roomId/updates` | Authenticated read-only member/append readiness gate |
 | `POST /api/rooms/:roomId/updates` | Authenticated, validated immutable Yjs append |
 | `GET /api/health` | Bounded readiness probe; transport remains unverified |
 | `GET /api/rooms/:roomId` | Retired (410); use authenticated Yjs collaboration |
 | `PUT /api/rooms/:roomId` | Retired (410); plain-text writes discard CRDT history |
 
-The Vercel UI is intentionally not editable until Supabase Realtime and persistence are configured. This prevents false claims that a document is saved when it is not. To enable the complete production path:
+The Vercel UI is intentionally not editable until Supabase Realtime and the authenticated server append-readiness check are configured. This prevents false claims that a document is saved when it is not. To enable the complete production path:
 
 1. Create a Supabase project.
 2. Run [`supabase/schema.sql`](supabase/schema.sql) in the Supabase SQL editor.
