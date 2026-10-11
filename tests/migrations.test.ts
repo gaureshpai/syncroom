@@ -103,12 +103,12 @@ test("trusted appends reject browser writes and bind retries to verified member 
       ]);
     await assert.rejects(
       append(id, "abcdefgh", "AAA=", "33333333-3333-4333-8333-333333333333"),
-      /not a member/,
+      { code: "42501", message: /not a member/ },
     );
-    await assert.rejects(
-      append(id, "abcdefgh", "AAA=", crypto.randomUUID()),
-      /not a member/,
-    );
+    await assert.rejects(append(id, "abcdefgh", "AAA=", crypto.randomUUID()), {
+      code: "42501",
+      message: /not a member/,
+    });
     for (const invalid of ["", "%%%", "AAA=\n", "AAB=", "A".repeat(2097156)])
       await assert.rejects(
         append(id, "abcdefgh", invalid, owner),
@@ -116,18 +116,18 @@ test("trusted appends reject browser writes and bind retries to verified member 
       );
     await append(id, "abcdefgh", "AAA=", owner);
     await append(id, "abcdefgh", "AAA=", owner);
-    await assert.rejects(
-      append(id, "abcdefgh", "AAA=", member),
-      /different data/,
-    );
-    await assert.rejects(
-      append(id, "abcdefgh", "AQE=", owner),
-      /different data/,
-    );
-    await assert.rejects(
-      append(id, "ijklmnop", "AAA=", owner),
-      /different data/,
-    );
+    await assert.rejects(append(id, "abcdefgh", "AAA=", member), {
+      code: "PT409",
+      message: /different data/,
+    });
+    await assert.rejects(append(id, "abcdefgh", "AQE=", owner), {
+      code: "PT409",
+      message: /different data/,
+    });
+    await assert.rejects(append(id, "ijklmnop", "AAA=", owner), {
+      code: "PT409",
+      message: /different data/,
+    });
     await db.exec("reset role");
     assert.equal(
       (await db.query("select * from public.yjs_updates")).rows.length,

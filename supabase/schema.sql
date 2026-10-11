@@ -399,7 +399,7 @@ begin
   if not exists (
     select 1 from public.room_members m join auth.users u on u.id = m.user_id
     where m.room_id = p_room and m.user_id = p_user_id
-  ) then raise exception 'You are not a member of this room'; end if;
+  ) then raise exception 'You are not a member of this room' using errcode = '42501'; end if;
   if octet_length(p_state) not between 1 and 2097152
      or p_state !~ '^([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$'
      or replace(encode(decode(p_state, 'base64'), 'base64'), E'\n', '') <> p_state then
@@ -414,7 +414,7 @@ begin
   if existing.room is distinct from p_room
      or existing.user_id is distinct from p_user_id
      or existing.state is distinct from p_state then
-    raise exception 'Update id already belongs to different data';
+    raise exception 'Update id already belongs to different data' using errcode = 'PT409';
   end if;
 end;
 $$;
