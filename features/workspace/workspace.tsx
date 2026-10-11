@@ -28,7 +28,7 @@ export function Workspace({
   const snapshotQuery = useRoomSnapshot(user.id, initialRoom, supabase);
   const room = snapshotQuery.data;
   const [activityErrors, setActivityErrors] = useState<
-    Partial<Record<"edit" | "rename" | "signout", string>>
+    Partial<Record<"edit" | "rename" | "signout" | "leave", string>>
   >({});
   const [editorError, setEditorError] = useState("");
   const activityError = Object.values(activityErrors).filter(Boolean).join(" ");
@@ -73,7 +73,7 @@ export function Workspace({
     });
   }
   function reportActivity(
-    operation: "edit" | "rename" | "signout",
+    operation: "edit" | "rename" | "signout" | "leave",
     message: string,
   ) {
     setActivityErrors((current) => ({ ...current, [operation]: message }));
@@ -178,28 +178,34 @@ export function Workspace({
       setInviteBusy(false);
     }
   }
-  async function signOut() {
+  async function leaveWorkspace(clearSession: boolean) {
     if (signingOut) return;
     setSigningOut(true);
+    const action = clearSession ? "signing out" : "leaving the room";
     try {
       if (roomRef.current && !(await roomRef.current.flush()))
-        throw new Error(
-          "Changes could not be saved. Retry before signing out.",
-        );
+        throw new Error(`Changes could not be saved. Retry before ${action}.`);
       await renameQueue.current;
       if (renameFailure.current)
         throw new Error(
-          "Room title could not be recorded. Retry the rename before signing out.",
+          `Room title could not be recorded. Retry the rename before ${action}.`,
         );
-      const result = await supabase?.auth.signOut();
-      if (result?.error) throw result.error;
+      // Peers can enqueue durable updates while the rename queue is draining.
+      // Acknowledging the earlier snapshot does not acknowledge those updates.
+      if (roomRef.current && !(await roomRef.current.flush()))
+        throw new Error(`Changes could not be saved. Retry before ${action}.`);
+      if (clearSession) {
+        const result = await supabase?.auth.signOut();
+        if (result?.error) throw result.error;
+      }
       onLeave();
     } catch (error) {
-      reportActivity("signout", errorMessage(error));
+      reportActivity(clearSession ? "signout" : "leave", errorMessage(error));
     } finally {
       setSigningOut(false);
     }
   }
+  const signOut = () => leaveWorkspace(true);
   function formatSelection(marker: string) {
     const textarea = editorRef.current;
     if (!textarea || !roomRef.current || roomStatus !== "synced" || signingOut)
@@ -228,7 +234,15 @@ export function Workspace({
   return (
     <main className="app-shell">
       <header className="topbar">
-        <a className="brand" href="/">
+        <a
+          className="brand"
+          href="/"
+          aria-disabled={signingOut}
+          onClick={(event) => {
+            event.preventDefault();
+            void leaveWorkspace(false);
+          }}
+        >
           <span className="brand-mark">◒</span> syncroom
         </a>
         <div className="room-label">
