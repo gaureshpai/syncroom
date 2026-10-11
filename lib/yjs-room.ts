@@ -1,5 +1,6 @@
 import * as Y from "yjs";
 import { SupabaseProvider } from "@supabase-labs/y-supabase";
+import { createRoomTitleReader } from "./room-title";
 import { RoomPersistence } from "./room-persistence";
 import { roomRealtimeClient } from "./room-realtime";
 import { roomAppendReadiness, roomUpdateAppender } from "./room-update-api";
@@ -12,7 +13,7 @@ export const MAX_DOCUMENT_BYTES = 256 * 1024;
 export type RoomConnection = {
   doc: Y.Doc;
   text: Y.Text;
-  metadata: Y.Map<string>;
+  metadata: Y.Map<unknown>;
   provider: SupabaseProvider;
   flush: () => Promise<boolean>;
   disconnect: () => Promise<void>;
@@ -34,7 +35,8 @@ export function connectToRoom(
     throw new Error("Supabase URL and anon key are required for collaboration");
   const doc = new Y.Doc();
   const text = doc.getText("document");
-  const metadata = doc.getMap<string>("metadata");
+  const metadata = doc.getMap<unknown>("metadata");
+  const readTitle = createRoomTitleReader(initialTitle);
   const provider = new SupabaseProvider(
     roomName,
     doc,
@@ -66,7 +68,7 @@ export function connectToRoom(
       doc.transact(() => metadata.set("title", initialTitle), "hydrate");
     hydrated = true;
     onText(text.toString());
-    onTitle(metadata.get("title") ?? initialTitle);
+    onTitle(readTitle(metadata.get("title")));
     reportStatus();
   };
 
@@ -81,7 +83,7 @@ export function connectToRoom(
     if (status === "connected") void persistence.pull();
   };
   const onProviderError = () => onStatus("error");
-  const onMetadataChange = () => onTitle(metadata.get("title") ?? initialTitle);
+  const onMetadataChange = () => onTitle(readTitle(metadata.get("title")));
   const persistence = new RoomPersistence(
     roomName,
     doc,

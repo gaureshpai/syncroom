@@ -181,5 +181,19 @@ keep editing disabled; recovery requires a successful new probe. Migration 007
 provides this probe without inserting document rows. YJS_SETUP.md now includes
 the mandatory server key. Local verification after this correction passes
 **88 executable tests, 0 failures/skips**, and **20 smoke contracts**; a new
-rendered readiness/recovery/save/reload scenario requires actual latest-head CI
-before it can be counted as passed. Earlier 80/23 CI snapshots remain historical.
+rendered readiness/recovery/save/reload scenario passed with all 24 browser cases
+in [Actions 38141939649](https://github.com/gaureshpai/syncroom/actions/runs/38141939649).
+Earlier 80/23 CI snapshots remain historical.
+
+## Shared title runtime validation
+
+Valid Yjs updates can contain object-valued metadata despite a TypeScript string
+annotation. A reproduced object title caused React rendering to throw. Metadata
+is now treated as unknown and normalized to the existing frontend's trimmed
+2–80 character title contract. Invalid updates retain the last valid title;
+fresh hydration falls back to the database title without rewriting remote data.
+Two actual Yjs regressions cover malformed values and valid recovery. A rendered
+poll/reload/rename/reload regression awaits current-head browser CI verification.
+This guard does not constrain other members' document edit semantics. Frontend
+length uses UTF-16 units, while PostgreSQL counts characters; the existing
+validation difference for long astral-character titles remains.

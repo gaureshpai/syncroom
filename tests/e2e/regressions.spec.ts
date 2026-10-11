@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { backend, signIn } from "./backend";
+import * as Y from "yjs";
 
 async function createRoom(page: Page) {
   await page.getByLabel("Room name").fill("Regression notes");
@@ -572,4 +573,66 @@ test("readable room data stays locked until the trusted append path is ready", a
   await expect(page.getByLabel("Document content")).toHaveValue(
     "Writes verified before editing",
   );
+});
+
+test("malformed durable room metadata cannot crash the UI and a valid rename recovers", async ({
+  page,
+}) => {
+  const db = backend();
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await db.attach(page);
+  await signIn(page);
+  await createRoom(page);
+  const [id, room] = [...db.rooms][0];
+  await page.getByLabel("Document content").fill("Keep the document usable");
+  await expect(
+    page.getByText("Saved in Supabase", { exact: true }),
+  ).toBeVisible();
+  const remote = new Y.Doc();
+  for (const update of db.updates.filter((row) => row.room === id))
+    Y.applyUpdate(remote, Buffer.from(update.state, "base64"));
+  const vector = Y.encodeStateVector(remote);
+  remote.getMap("metadata").set("title", { unexpected: ["remote object"] });
+  db.updates.push({
+    sequence: db.updates.length + 1,
+    state: Buffer.from(Y.encodeStateAsUpdate(remote, vector)).toString(
+      "base64",
+    ),
+    room: id,
+    id: "malformed-title-regression",
+  });
+  remote.destroy();
+  const poll = await page.waitForResponse(
+    (response) => new URL(response.url()).pathname === "/rest/v1/yjs_updates",
+    { timeout: 15000 },
+  );
+  await poll.finished();
+  await expect(page.getByLabel("Project name")).toHaveValue("Regression notes");
+  await expect(page.getByLabel("Document content")).toHaveValue(
+    "Keep the document usable",
+  );
+  await expect(page.getByLabel("Document content")).toBeEnabled();
+  await page.reload();
+  await joinRoom(page, id, room.password);
+  await expect(page.getByLabel("Project name")).toHaveValue("Regression notes");
+  await expect(page.getByLabel("Document content")).toHaveValue(
+    "Keep the document usable",
+  );
+  await page
+    .getByLabel("Project name")
+    .fill("Valid rename after malformed metadata");
+  await page.getByLabel("Project name").press("Enter");
+  await expect
+    .poll(() => db.rooms.get(id)?.title)
+    .toBe("Valid rename after malformed metadata");
+  await expect(
+    page.getByText("Saved in Supabase", { exact: true }),
+  ).toBeVisible();
+  await page.reload();
+  await joinRoom(page, id, room.password);
+  await expect(page.getByLabel("Project name")).toHaveValue(
+    "Valid rename after malformed metadata",
+  );
+  expect(errors).toEqual([]);
 });

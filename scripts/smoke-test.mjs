@@ -105,7 +105,8 @@ const checks = [
     yjsRoom.includes("Y.Doc") &&
       yjsRoom.includes("SupabaseProvider") &&
       yjsRoom.includes("replaceRoomTitle") &&
-      yjsRoom.includes('getMap<string>("metadata")') &&
+      yjsRoom.includes('getMap<unknown>("metadata")') &&
+      yjsRoom.includes("createRoomTitleReader") &&
       page.includes("replaceRoomText") &&
       page.includes('aria-label="Project name"'),
   ],
