@@ -137,7 +137,10 @@ export class RoomPersistence {
     private room: string,
     private doc: Y.Doc,
     private client: SupabaseClient,
-    private onState: (state: PersistenceState) => void,
+    private onState: (
+      state: PersistenceState,
+      recoveryVerified: boolean,
+    ) => void,
     private delay = 1000,
   ) {
     doc.on("update", this.onUpdate);
@@ -148,8 +151,8 @@ export class RoomPersistence {
     }, 10000);
   }
 
-  private emit(state: PersistenceState) {
-    if (!this.stopped) this.onState(state);
+  private emit(state: PersistenceState, recoveryVerified = false) {
+    if (!this.stopped) this.onState(state, recoveryVerified);
   }
   private onUpdate = (update: Uint8Array, origin: unknown) => {
     if (this.stopped || origin === this || this.replayingDurable) return;
@@ -224,7 +227,7 @@ export class RoomPersistence {
       await this.readUpdates();
       if (this.stopped) return;
       this.loaded = true;
-      this.emit("ready");
+      this.emit("ready", true);
     } catch {
       this.emit("error");
     }
@@ -268,6 +271,7 @@ export class RoomPersistence {
               : this.acknowledged
                 ? "saved"
                 : "ready",
+          true,
         );
       } catch {
         this.emit("error");
@@ -448,7 +452,7 @@ export class RoomPersistence {
         this.retry = undefined;
         this.writeFailed = false;
         this.acknowledged = true;
-        this.emit(this.pending.length || this.dirty ? "saving" : "saved");
+        this.emit(this.pending.length || this.dirty ? "saving" : "saved", true);
       } catch {
         this.writeFailed = true;
         this.emit("error");
