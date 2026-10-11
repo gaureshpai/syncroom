@@ -600,7 +600,7 @@ test("malformed durable room metadata cannot crash the UI and a valid rename rec
       "base64",
     ),
     room: id,
-    id: "malformed-title-regression",
+    id: crypto.randomUUID(),
   });
   remote.destroy();
   const poll = await page.waitForResponse(
@@ -849,7 +849,9 @@ test("modified brand activation opens another tab without leaving the current ro
   ).toBeVisible();
   const editor = page.getByLabel("Document content");
   await editor.fill("Keep this room open on modified navigation");
-  const opened = page.waitForEvent("popup");
+  // Native modified-click tabs may have no opener and emit a context page
+  // event instead of the source page's popup event.
+  const opened = page.context().waitForEvent("page");
   await page.locator("a.brand").click({ modifiers: ["Control"] });
   const popup = await opened;
   try {
