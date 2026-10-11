@@ -480,9 +480,8 @@ test("peer updates cannot unlock editing after a failed durable append", async (
     await joinRoom(b, id, room.password);
     const bobEditor = b.getByLabel("Document content");
     await expect(bobEditor).toHaveValue("Acknowledged baseline");
-    await expect(
-      b.getByText("Saved in Supabase", { exact: true }),
-    ).toBeVisible();
+    // Hydration verifies readable state, not a write acknowledged by Bob.
+    await expect(bobEditor).toBeEnabled();
 
     db.failures.writes = 100;
     let firstWrite = true;
