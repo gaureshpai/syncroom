@@ -836,3 +836,34 @@ test("brand navigation rechecks peer updates received while a rename is pending"
     await right.close();
   }
 });
+
+test("modified brand activation opens another tab without leaving the current room", async ({
+  page,
+}) => {
+  const db = backend();
+  await db.attach(page);
+  await signIn(page);
+  await createRoom(page);
+  await expect(
+    page.getByText("Saved in Supabase", { exact: true }),
+  ).toBeVisible();
+  const editor = page.getByLabel("Document content");
+  await editor.fill("Keep this room open on modified navigation");
+  const opened = page.waitForEvent("popup");
+  await page.locator("a.brand").click({ modifiers: ["Control"] });
+  const popup = await opened;
+  try {
+    await expect(editor).toHaveValue(
+      "Keep this room open on modified navigation",
+    );
+    await expect(editor).toBeEnabled();
+    await expect(page.locator("a.brand")).toHaveAttribute(
+      "aria-disabled",
+      "false",
+    );
+    expect(db.failures.logoutRequests).toBe(0);
+    await expect.poll(() => new URL(popup.url()).pathname).toBe("/");
+  } finally {
+    await popup.close();
+  }
+});
