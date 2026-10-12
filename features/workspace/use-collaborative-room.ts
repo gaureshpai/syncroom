@@ -18,17 +18,20 @@ export function useCollaborativeRoom(roomId: string, initialTitle: string) {
     let guardingUnload = false;
     let guardRefresh: ReturnType<typeof setTimeout> | undefined;
     const beforeUnload = (event: BeforeUnloadEvent) => {
-      if (!connection?.hasPendingWrites) return;
+      if (!connection?.hasPendingChanges) return;
       event.preventDefault();
+      // The provider destroys itself in a bubbling beforeunload listener even
+      // when closure is cancelled. Keep the live room intact during the prompt.
+      event.stopImmediatePropagation();
       event.returnValue = "Unsaved changes";
     };
     const updateUnloadGuard = () => {
       if (!active) return;
-      const pending = Boolean(connection?.hasPendingWrites);
+      const pending = Boolean(connection?.hasPendingChanges);
       if (pending === guardingUnload) return;
       guardingUnload = pending;
-      if (pending) window.addEventListener("beforeunload", beforeUnload);
-      else window.removeEventListener("beforeunload", beforeUnload);
+      if (pending) window.addEventListener("beforeunload", beforeUnload, true);
+      else window.removeEventListener("beforeunload", beforeUnload, true);
     };
     setContent("");
     setTitleDraft(seed.current.title);
@@ -72,7 +75,7 @@ export function useCollaborativeRoom(roomId: string, initialTitle: string) {
     return () => {
       active = false;
       if (guardRefresh) clearTimeout(guardRefresh);
-      window.removeEventListener("beforeunload", beforeUnload);
+      window.removeEventListener("beforeunload", beforeUnload, true);
       roomRef.current = null;
       void connection?.disconnect();
     };

@@ -16,6 +16,7 @@ export type RoomConnection = {
   metadata: Y.Map<unknown>;
   provider: SupabaseProvider;
   readonly hasPendingWrites: boolean;
+  readonly hasPendingChanges: boolean;
   flush: () => Promise<boolean>;
   disconnect: () => Promise<void>;
 };
@@ -116,6 +117,9 @@ export function connectToRoom(
     provider,
     get hasPendingWrites() {
       return persistence.hasPendingWrites;
+    },
+    get hasPendingChanges() {
+      return persistence.hasPendingChanges;
     },
     flush: async () => {
       await persistence.flush();

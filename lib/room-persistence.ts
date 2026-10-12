@@ -125,6 +125,9 @@ export function decodeUpdate(value: string) {
 export class RoomPersistence {
   private pending: Uint8Array[] = [];
   private dirty = false;
+  // Defaults are still queued durably, but only accepted edits/broadcasts
+  // warrant warning a user who closes the tab without making an edit.
+  private acceptedChanges = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private poll: ReturnType<typeof setInterval> | undefined;
   private writing: Promise<void> | undefined;
@@ -168,6 +171,7 @@ export class RoomPersistence {
     // alongside local edits so their CRDT dependencies survive sender loss.
     this.pending.push(update);
     this.dirty = true;
+    if (origin !== "hydrate") this.acceptedChanges = true;
     this.emit("saving");
     this.schedule();
   };
@@ -201,6 +205,7 @@ export class RoomPersistence {
     )
       return;
     this.dirty = true;
+    if (transaction.origin !== "hydrate") this.acceptedChanges = true;
     this.emit("saving");
     this.schedule();
   };
@@ -299,6 +304,9 @@ export class RoomPersistence {
     return Boolean(
       this.dirty || this.pending.length || this.retry || this.writing,
     );
+  }
+  get hasPendingChanges() {
+    return this.acceptedChanges && this.hasPendingWrites;
   }
 
   private nextBatch(): { id: string; state: string } | undefined {
@@ -441,6 +449,7 @@ export class RoomPersistence {
       const next = this.retry ?? this.nextBatch();
       if (!next) {
         this.writeFailed = false;
+        this.acceptedChanges = false;
         this.emit(this.acknowledged ? "saved" : "ready");
         return;
       }
@@ -464,6 +473,7 @@ export class RoomPersistence {
         this.retry = undefined;
         this.writeFailed = false;
         this.acknowledged = true;
+        if (!this.pending.length && !this.dirty) this.acceptedChanges = false;
         this.emit(this.pending.length || this.dirty ? "saving" : "saved", true);
       } catch {
         this.writeFailed = true;

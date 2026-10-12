@@ -86,8 +86,14 @@ export function Workspace({
     if (editTimer.current) window.clearTimeout(editTimer.current);
     editTimer.current = undefined;
     // Await an already-started event instead of submitting the same event twice.
-    if (editRequest.current) await editRequest.current;
-    while (pendingEdit.current && supabase) {
+    while (supabase) {
+      // Another drainer can start the next event before this await resumes.
+      // Recheck both the in-flight request and pending payload every iteration.
+      if (editRequest.current) {
+        await editRequest.current;
+        continue;
+      }
+      if (!pendingEdit.current) return;
       const event = pendingEdit.current;
       pendingEdit.current = undefined;
       const request = (async () => {

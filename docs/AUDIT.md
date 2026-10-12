@@ -239,3 +239,14 @@ pending actual current-head CI verification; local type/lint checks alone do not
 establish browser success. Activity logging is not exactly-once across ambiguous
 network failures. A user who confirms the browser warning or forcibly terminates
 the process can still discard pending work; no durable offline queue is supplied.
+
+Initial follow-up 35 Actions run 38164808845 passed 92 executable tests and
+20 smoke contracts but failed three of 37 browser cases (34 passed). Native
+close cancellation exposed the upstream provider destroying its connection in
+a bubbling beforeunload handler. The guard now runs in capture and prevents
+that premature teardown while the browser prompts. Hydration-only bootstrap
+writes remain durable but do not prompt; accepted user and peer changes do.
+An independent review also found a newer activity request could start while
+leave awaited its predecessor. The drain rechecks each in-flight request, with
+success and failed-newer-request retry browser regressions. These amended
+scenarios require fresh CI; the earlier failed run is not a passing result.

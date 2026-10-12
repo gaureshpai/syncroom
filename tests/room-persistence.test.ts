@@ -97,6 +97,63 @@ function memoryStore() {
   };
 }
 
+test("bootstrap-only writes stay durable without an unload warning, while accepted edits remain guarded", async () => {
+  const store = memoryStore();
+  const doc = new Y.Doc();
+  const peer = new Y.Doc();
+  const persistence = makePersistence(
+    "abcdefgh",
+    doc,
+    store.client,
+    () => {},
+    60000,
+  );
+  try {
+    await persistence.ready;
+    doc.transact(
+      () => doc.getMap("metadata").set("title", "Bootstrap title"),
+      "hydrate",
+    );
+    assert.equal(persistence.hasPendingWrites, true);
+    assert.equal(persistence.hasPendingChanges, false);
+    store.setFail(true);
+    await persistence.flush();
+    assert.equal(persistence.hasPendingWrites, true);
+    assert.equal(persistence.hasPendingChanges, false);
+    doc.getText("document").insert(0, "Accepted edit");
+    assert.equal(persistence.hasPendingChanges, true);
+    await persistence.flush();
+    assert.equal(persistence.hasPendingChanges, true);
+    store.setFail(false);
+    await persistence.flush();
+    assert.equal(persistence.hasPendingWrites, false);
+    assert.equal(persistence.hasPendingChanges, false);
+    doc.transact(
+      () => doc.getMap("metadata").set("bootstrap", "Another default"),
+      "hydrate",
+    );
+    assert.equal(persistence.hasPendingChanges, false);
+    peer.getText("document").insert(0, "Peer edit");
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(peer), "remote");
+    assert.equal(persistence.hasPendingChanges, true);
+    await persistence.flush();
+    assert.equal(persistence.hasPendingChanges, false);
+    const reloaded = new Y.Doc();
+    for (const row of store.rows)
+      Y.applyUpdate(reloaded, decodeUpdate(row.state));
+    assert.equal(reloaded.getMap("metadata").get("title"), "Bootstrap title");
+    assert.equal(
+      reloaded.getText("document").toString(),
+      doc.getText("document").toString(),
+    );
+    reloaded.destroy();
+  } finally {
+    await persistence.destroy();
+    peer.destroy();
+    doc.destroy();
+  }
+});
+
 test("concurrent durable edits survive reload without overwriting each other", async () => {
   const store = memoryStore();
   const a = new Y.Doc(),

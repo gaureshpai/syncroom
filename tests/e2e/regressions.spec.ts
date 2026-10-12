@@ -970,3 +970,72 @@ test("room leave awaits an in-flight edit event without appending it twice", asy
     release();
   }
 });
+
+for (const failSecond of [false, true]) {
+  test(`room leave waits for a newer activity request started by another drainer${failSecond ? " and preserves its failed retry" : ""}`, async ({
+    page,
+  }) => {
+    const db = backend();
+    await db.attach(page);
+    await signIn(page);
+    await createRoom(page);
+    await expect(
+      page.getByText("Saved in Supabase", { exact: true }),
+    ).toBeVisible();
+    let releaseFirst: () => void = () => {};
+    let releaseSecond: () => void = () => {};
+    const first = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const second = new Promise<void>((resolve) => {
+      releaseSecond = resolve;
+    });
+    db.failures.delayEditEvent = () =>
+      db.failures.startedEditEvents === 1 ? first : second;
+    try {
+      await page.getByLabel("Document content").fill("First event");
+      await expect.poll(() => db.failures.startedEditEvents).toBe(1);
+      await page
+        .getByLabel("Document content")
+        .fill("The newer event has six words");
+      await page.locator("a.brand").click();
+      await expect(page.getByLabel("Document content")).toBeDisabled();
+      await expect(
+        page.getByText("Saved in Supabase", { exact: true }),
+      ).toBeVisible();
+      releaseFirst();
+      await expect.poll(() => db.failures.startedEditEvents).toBe(2);
+      await expect(page.getByLabel("Document content")).toHaveValue(
+        "The newer event has six words",
+      );
+      await expect(page.getByLabel("Document content")).toBeDisabled();
+      expect(db.editEvents).toEqual([
+        { room: [...db.rooms.keys()][0], words: "2" },
+      ]);
+      if (failSecond) db.failures.editEvents = 1;
+      releaseSecond();
+      if (failSecond) {
+        await expect(page.locator("p[role=alert]")).toContainText(
+          "Edit activity could not be recorded. Retry before leaving the room.",
+        );
+        await expect(page.getByLabel("Document content")).toHaveValue(
+          "The newer event has six words",
+        );
+        expect(db.editEvents).toHaveLength(1);
+        await page.locator("a.brand").click();
+      }
+      await expect(
+        page.getByRole("button", { name: "Create private room" }),
+      ).toBeVisible();
+      expect(db.editEvents).toEqual([
+        { room: [...db.rooms.keys()][0], words: "2" },
+        { room: [...db.rooms.keys()][0], words: "6" },
+      ]);
+      expect(db.failures.startedEditEvents).toBe(failSecond ? 3 : 2);
+      expect(db.failures.logoutRequests).toBe(0);
+    } finally {
+      releaseFirst();
+      releaseSecond();
+    }
+  });
+}
