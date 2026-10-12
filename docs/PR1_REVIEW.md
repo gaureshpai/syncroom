@@ -55,12 +55,10 @@ Browser tests use the production build with installed system
 Chromium 154; Auth/database/Realtime/email services are simulated. Hosted
 Supabase readiness and real two-user collaboration remain separate checks.
 
-Live GitHub API requests returned Forbidden, so current review threads, check
-runs, PR state and merge gates were not readable. Git branch/PR refs were readable.
-Historical CI/review evidence in `AUDIT.md` is not a current-head check result.
-The environment draft adds `api.github.com` to the custom network allowlist;
-the user must save that setting before runtime access can be retried. GitHub API
-authentication may also need investigation after connectivity is restored.
+GitHub API access was restored for the subsequent review loop. Current review
+threads were inspected directly; the new invitation-unload finding is documented
+in `AUDIT.md`. Earlier API errors and historical CI/review evidence are not current
+head check results. Review completion must be checked on the actual pushed commit.
 
 This work does not apply hosted migrations, send real email, or promote PR #1
 into master. Deployment prerequisites and coordinated migration/client cutover

@@ -44,6 +44,7 @@ export function Workspace({
     { version: number; promise: Promise<void> } | undefined
   >(undefined);
   const editTimer = useRef<number | undefined>(undefined);
+  const inviteRequest = useRef<Promise<boolean> | undefined>(undefined);
   const {
     content,
     setContent,
@@ -59,7 +60,8 @@ export function Workspace({
       renameOutstanding.current ||
         renameFailure.current ||
         pendingEdit.current ||
-        editRequest.current,
+        editRequest.current ||
+        inviteRequest.current,
     ),
   );
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
@@ -218,28 +220,38 @@ export function Workspace({
   }
   async function sendInvite(event: React.FormEvent) {
     event.preventDefault();
-    if (!supabase || inviteBusy) return;
+    if (!supabase || inviteRequest.current || signingOut) return;
     setInviteBusy(true);
     setInviteStatus("");
+    const request = (async () => {
+      try {
+        const emails = inviteEmails(inviteEmail);
+        const { data, error } = await supabase.auth.getSession();
+        if (error) throw error;
+        const { sent, failed } = await deliverInvites(
+          room.id,
+          emails,
+          data.session?.access_token ?? "",
+        );
+        setInviteStatus(
+          failed.length
+            ? `${sent} sent. ${failed.join("; ")}`
+            : `${sent} invite${sent === 1 ? "" : "s"} sent.`,
+        );
+        if (!failed.length) setInviteEmail("");
+        // Delivery results are final even if a later snapshot refresh fails.
+        void refresh().catch(() => {});
+        return failed.length === 0;
+      } catch (error) {
+        setInviteStatus(errorMessage(error));
+        return false;
+      }
+    })();
+    inviteRequest.current = request;
     try {
-      const emails = inviteEmails(inviteEmail);
-      const { data, error } = await supabase.auth.getSession();
-      if (error) throw error;
-      const { sent, failed } = await deliverInvites(
-        room.id,
-        emails,
-        data.session?.access_token ?? "",
-      );
-      setInviteStatus(
-        failed.length
-          ? `${sent} sent. ${failed.join("; ")}`
-          : `${sent} invite${sent === 1 ? "" : "s"} sent.`,
-      );
-      if (!failed.length) setInviteEmail("");
-      await refresh();
-    } catch (error) {
-      setInviteStatus(errorMessage(error));
+      await request;
     } finally {
+      if (inviteRequest.current === request) inviteRequest.current = undefined;
       setInviteBusy(false);
     }
   }
@@ -248,6 +260,13 @@ export function Workspace({
     setSigningOut(true);
     const action = clearSession ? "signing out" : "leaving the room";
     try {
+      const invitations = inviteRequest.current;
+      if (invitations && !(await invitations)) {
+        setShowShare(true);
+        throw new Error(
+          "Some invitations were not confirmed. Review the delivery results before leaving.",
+        );
+      }
       if (roomRef.current && !(await roomRef.current.flush()))
         throw new Error(`Changes could not be saved. Retry before ${action}.`);
       await renameQueue.current;
@@ -692,7 +711,11 @@ export function Workspace({
                 placeholder="person@example.com, teammate@example.com"
                 required
               />
-              <Button className="full" type="submit" disabled={inviteBusy}>
+              <Button
+                className="full"
+                type="submit"
+                disabled={inviteBusy || signingOut}
+              >
                 {inviteBusy ? "Sending invites" : "Send invites"}
               </Button>
             </form>

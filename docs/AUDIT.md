@@ -291,3 +291,29 @@ legacy seeds. A rendered regression opens/closes the guide while an append is
 held, verifies acknowledgement without reconnecting, then reloads/rejoins and
 checks durable content. This correction amends the release PR rather than
 creating a cosmetic-only PR; its new 44th browser scenario needs fresh CI.
+
+## PR 1 follow-up: invitation batch lifetime
+
+Codex finding [4250735644](https://github.com/gaureshpai/syncroom/pull/1#discussion_r4250735644)
+identified an invitation batch missing from the unload guard and room-leave drain.
+The workspace now retains the batch promise through session lookup and every
+sequential recipient request. Native close warns while it is pending; cancelling
+the close keeps the connection and eventual sent/failed result intact. Room leave
+and signout await the complete batch before clearing the room/session. New batches
+cannot start during that drain. Failed or ambiguous results interrupt the attempted
+leave and reopen Share room with the partial result; no mail is automatically
+resent. A later explicit leave remains possible after reviewing the result.
+Snapshot refresh is separate from delivery acknowledgement, so a failed refresh
+does not replace a successful delivery result with a retry prompt.
+
+Four rendered regressions hold the second recipient after the first succeeds,
+then exercise cancelled native close, room leave, signout and an ambiguous second
+recipient outcome. Services are simulated; no real email is sent. A user who
+confirms native unload or forcibly terminates the browser can still abandon an
+in-flight batch. The warning is not a persistent delivery ledger or an exactly-once
+mail guarantee.
+
+Local follow-up validation passed all 96 executable tests, 20 smoke contracts and
+50 production-build browser scenarios, with no failures/skips; TypeScript, lint
+and formatting also passed. Chromium 154 was supplied by the cloud machine.
+Remote checks and Codex review must be observed on the new pushed head separately.
