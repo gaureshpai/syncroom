@@ -14,7 +14,7 @@ The original PRs formed a linear stack; later review fixes were stacked on the
 affected predecessor. Consolidate checked branches into their existing audit
 bases, then 4 → 3 → 2 into 1. Keep PR 1 targeting master open until the hosted
 release prerequisites are verified. Do not retarget intermediate clients to master
-or deploy them separately. Deploy all migrations 001–007 with the complete client;
+or deploy them separately. Deploy all migrations 001–008 with the complete client;
 older snapshot writers and direct-browser append clients must reload during the
 coordinated cutover described in [ROLLOUT.md](ROLLOUT.md).
 
@@ -65,7 +65,7 @@ are recorded in the follow-up review PR.
 
 ## Remaining operational limits
 
-- Review and apply **all migrations 001–007**, in order, to an isolated Supabase
+- Review and apply **all migrations 001–008**, in order, to an isolated Supabase
   staging project first. Migration 006 is mandatory: it removes the old browser
   append RPC and creates the service-only four-argument append called by the
   authenticated server handler. Migration 007 adds the service-only read-only readiness probe, which must succeed
@@ -317,3 +317,29 @@ Local follow-up validation passed all 96 executable tests, 20 smoke contracts an
 50 production-build browser scenarios, with no failures/skips; TypeScript, lint
 and formatting also passed. Chromium 154 was supplied by the cloud machine.
 Remote checks and Codex review must be observed on the new pushed head separately.
+
+
+## PR 1 review loop: ambiguous invitation acceptance
+
+Codex review of `4b91a21` completed with a new finding:
+[4251003643](https://github.com/gaureshpai/syncroom/pull/1#discussion_r4251003643).
+The original invitation-unload finding is resolved, and Actions
+[38288568689](https://github.com/gaureshpai/syncroom/actions/runs/38288568689)
+passed verification and all 50 browser scenarios on that commit.
+
+Migration 008 and the fresh schema now record `accepted_by` at initial acceptance.
+The locked RPC returns the original invitee's existing membership for retries,
+without another join event or changed acceptance timestamp. Wrong accounts,
+expired invitations, removed memberships and historical accepted rows lacking
+an actor remain rejected. Historical membership grants are preserved without
+backfilling an unverifiable actor. The returned role reflects actual membership,
+including an existing owner receiving an invitation to their own room.
+
+All 97 executable tests and 20 smoke contracts pass locally. The original-schema
+upgrade/reapply regression exercises migration 008 and preserves legacy accepted
+rows. Four invitation browser scenarios pass against the production build,
+including an actual PGlite/PostgreSQL grant whose response is lost before reload:
+the retry recovers the existing membership and inserts only one join event.
+TypeScript, lint, formatting and production build pass. Hosted migration 008
+has not been applied; rollout instructions now require all eight migrations.
+Fresh remote CI and review are required on the follow-up head.

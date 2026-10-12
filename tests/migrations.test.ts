@@ -12,12 +12,32 @@ test("reviewed migrations upgrade the original schema and can be reapplied", asy
     await db.query(
       "select public.create_room('abcdefgh','Original notes','password123')",
     );
+    const historical = await db.query<{ value: { token: string } }>(
+      "select public.create_room_invite('abcdefgh','member@example.com') as value",
+    );
+    await identity(db, member);
+    await db.query("select public.accept_room_invite($1)", [
+      historical.rows[0].value.token,
+    ]);
+    await identity(db, owner);
     const files = (await readdir("supabase/migrations"))
       .filter((name) => name.endsWith(".sql"))
       .sort();
     for (let pass = 0; pass < 2; pass++)
       for (const file of files)
         await db.exec(await readFile(`supabase/migrations/${file}`, "utf8"));
+    const legacy = await db.query<{ accepted_by: string | null }>(
+      "select accepted_by from public.room_invites where accepted_at is not null",
+    );
+    assert.equal(legacy.rows[0].accepted_by, null);
+    await identity(db, member);
+    await assert.rejects(
+      db.query("select public.accept_room_invite($1)", [
+        historical.rows[0].value.token,
+      ]),
+      /invalid/,
+    );
+    await identity(db, owner);
     const room = await db.query<{ value: { title: string; role: string } }>(
       "select public.get_room_snapshot('abcdefgh') as value",
     );
@@ -51,6 +71,14 @@ test("reviewed migrations upgrade the original schema and can be reapplied", asy
       "select public.create_room_invite('abcdefgh','member@example.com') as value",
     );
     assert.equal(typeof invite.rows[0].value.id, "string");
+    const retryInvite = await db.query<{ value: { token: string } }>(
+      "select public.create_room_invite('abcdefgh','member@example.com') as value",
+    );
+    await identity(db, member);
+    for (let attempt = 0; attempt < 2; attempt++)
+      await db.query("select public.accept_room_invite($1)", [
+        retryInvite.rows[0].value.token,
+      ]);
   } finally {
     await db.close();
   }

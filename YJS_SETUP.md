@@ -26,7 +26,7 @@ The app first requires a Supabase magic link. After sign in, create or join a
 room with its code and password. The editor remains locked until the room is
 authorized, the authenticated server append-readiness check succeeds, and the
 Realtime provider reports `synced`. Missing server credentials or SQL keeps editing
-disabled. Existing databases must apply all migrations 001–007 in order; follow
+disabled. Existing databases must apply all migrations 001–008 in order; follow
 [the rollout runbook](docs/ROLLOUT.md) for backup, staging and coordinated cutover.
 
 ## Deploy to Vercel
@@ -52,7 +52,7 @@ document store. Vercel hosts the Next.js UI, authenticated append/readiness rout
 4. Other clients apply the update to their Y.Doc and converge through CRDT
    rules.
 5. `RoomPersistence` debounces immutable deltas into `public.yjs_updates`.
-   Existing `yjs_documents` rows are read-only seeds. Apply migrations 001–007
+   Existing `yjs_documents` rows are read-only seeds. Apply migrations 001–008
    to existing deployments: 003 retires snapshot writes, 006 makes appends
    server-only, and 007 adds a read-only member/append-capability probe.
 6. A later browser session merges the seed and paged delta log and verifies the

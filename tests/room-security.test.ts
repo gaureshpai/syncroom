@@ -95,7 +95,7 @@ test("room RPCs enforce credentials, membership, event bounds and role visibilit
   }
 });
 
-test("invitation acceptance requires the addressed user and cannot replay", async () => {
+test("invitation acceptance retries only the original recipient without duplicating grants", async () => {
   const db = await database();
   const roomAccess = randomUUID();
   try {
@@ -118,9 +118,105 @@ test("invitation acceptance requires the addressed user and cannot replay", asyn
     );
     await identity(db, member);
     await db.query("select public.accept_room_invite($1)", [token]);
+    const retried = await db.query<{ value: { id: string; role: string } }>(
+      "select public.accept_room_invite($1) as value",
+      [token],
+    );
+    assert.equal(retried.rows[0].value.id, "abcdefgh");
+    assert.equal(retried.rows[0].value.role, "member");
+    assert.equal(
+      (
+        await db.query(
+          "select * from public.room_changelog where action='member_joined'",
+        )
+      ).rows.length,
+      1,
+    );
+    assert.equal(
+      (
+        await db.query("select * from public.room_members where user_id=$1", [
+          member,
+        ])
+      ).rows.length,
+      1,
+    );
+    // Another account cannot replay the token even if it acquires the same email.
+    await db.query(
+      "update auth.users set email='member@example.com' where id=$1",
+      [outsider],
+    );
+    await identity(db, outsider);
     await assert.rejects(
       db.query("select public.accept_room_invite($1)", [token]),
       /invalid/,
+    );
+    await identity(db, member);
+    await db.query("delete from public.room_members where user_id=$1", [
+      member,
+    ]);
+    await assert.rejects(
+      db.query("select public.accept_room_invite($1)", [token]),
+      /invalid/,
+    );
+    assert.equal(
+      (
+        await db.query("select * from public.room_members where user_id=$1", [
+          member,
+        ])
+      ).rows.length,
+      0,
+    );
+  } finally {
+    await db.close();
+  }
+});
+
+test("invitation retries retain expiry, reject unbound historical grants and preserve owner roles", async () => {
+  const db = await database();
+  try {
+    await identity(db, owner);
+    await db.query("select public.create_room('abcdefgh','Notes',$1)", [
+      randomUUID(),
+    ]);
+    const invite = async (email: string) =>
+      (
+        await db.query<{ value: { token: string } }>(
+          "select public.create_room_invite('abcdefgh',$1) as value",
+          [email],
+        )
+      ).rows[0].value.token;
+    const expired = await invite("member@example.com");
+    await db.query(
+      "update public.room_invites set expires_at=now()-interval '1 second'",
+    );
+    await identity(db, member);
+    await assert.rejects(
+      db.query("select public.accept_room_invite($1)", [expired]),
+      /expired/,
+    );
+    await identity(db, owner);
+    const token = await invite("owner@example.com");
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = await db.query<{ value: { role: string } }>(
+        "select public.accept_room_invite($1) as value",
+        [token],
+      );
+      assert.equal(result.rows[0].value.role, "owner");
+    }
+    await db.query(
+      "update public.room_invites set accepted_by=null where email='owner@example.com'",
+    );
+    await assert.rejects(
+      db.query("select public.accept_room_invite($1)", [token]),
+      /invalid/,
+    );
+    await db.query(
+      "update public.room_invites set accepted_by=$1,expires_at=now()-interval '1 second' where email='owner@example.com'",
+      [owner],
+    );
+    await assert.rejects(
+      db.query("select public.accept_room_invite($1)", [token]),
+      /expired/,
     );
   } finally {
     await db.close();

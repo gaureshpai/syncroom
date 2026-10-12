@@ -4,7 +4,7 @@ This runbook describes manual deployment prerequisites. It is not evidence that 
 
 ## Release gate and maintenance window
 
-Do not deploy the audited client to production until all seven migrations below and the Auth/Realtime checks are complete. A merge to the Vercel production branch may trigger deployment automatically; inspect the actual Vercel project production branch and Git integration before merging. This repository does not establish the current dashboard setting.
+Do not deploy the audited client to production until all eight migrations below and the Auth/Realtime checks are complete. A merge to the Vercel production branch may trigger deployment automatically; inspect the actual Vercel project production branch and Git integration before merging. This repository does not establish the current dashboard setting.
 
 The client now requires a snapshot with a `role` (001), private `room:<id>` broadcast authorization (002), the `yjs_updates` table and `append_room_update` RPC (003), an invitation reservation containing an `id` (004), trusted server-only append authorization (006), and the read-only room append readiness probe (007). Every document save now requires the server-only service-role key and the `/api/rooms/[roomId]/updates` handler; browser RPC writes are intentionally denied. Before unlocking the editor, authenticated `GET /api/rooms/[roomId]/updates` verifies server configuration and calls the service-only `check_room_append(text,uuid)` probe; failed or missing readiness keeps editing locked. Readiness does not append a row and is not a substitute for the real save/reload checks. The handler validates the bearer token with Supabase Auth and validates canonical base64/Yjs before writing on behalf of that verified room member. Missing prerequisites can lock editing or fail persistence/invitations. A green frontend build or mocked browser suite does not establish these prerequisites.
 
@@ -43,6 +43,7 @@ For an **existing** Syncroom database, use these files from the reviewed release
 | 5 | `supabase/migrations/005_preserve_member_history.sql` | Retain document deltas when an author account is deleted |
 | 6 | `supabase/migrations/006_trusted_room_updates.sql` | Replace browser append RPC with server-only validated writes and exact retry identity |
 | 7 | `supabase/migrations/007_append_readiness.sql` | Read-only server append readiness and member authorization before editor unlock |
+| 8 | `supabase/migrations/008_idempotent_invite_acceptance.sql` | Record the original invitee and safely retry accepted invitations without regranting revoked membership |
 
 For a **new empty** project, run `supabase/schema.sql` instead; it contains the consolidated final schema. Do not treat that file as a substitute for inspecting an existing database upgrade.
 
@@ -56,7 +57,8 @@ for migration in \
   supabase/migrations/004_invite_limits.sql \
   supabase/migrations/005_preserve_member_history.sql \
   supabase/migrations/006_trusted_room_updates.sql \
-  supabase/migrations/007_append_readiness.sql
+  supabase/migrations/007_append_readiness.sql \
+  supabase/migrations/008_idempotent_invite_acceptance.sql
 do
   psql "$SYNCROOM_DATABASE_URL" -X -v ON_ERROR_STOP=1 --single-transaction -f "$migration" || exit 1
 done
@@ -166,7 +168,7 @@ Use two disposable authorized Auth accounts on the actual deployment:
 3. Enter different text concurrently, including Unicode, from both browsers. Confirm convergence, acknowledged save, close both sessions, then reopen and confirm both edits persist. Inspect staging/production delta rows without modifying user documents.
 4. Rename twice rapidly and reload. Confirm the final title in the UI and snapshot agrees. Switch rooms and identities; confirm no prior room content is displayed for the next identity.
 5. Disconnect/reconnect one browser, then confirm missed edits are recovered. In staging only, simulate failed reads/writes: save errors must remain visible; signout must not discard pending writes; successful retry restores normal interaction.
-6. Send a real invitation, accept with the addressed account, confirm membership, and check wrong-account and reused/expired tokens are rejected. Verify password recovery completion followed by reload does not reopen the recovery form.
+6. Send a real invitation, accept with the addressed account, confirm membership, and check wrong-account and expired tokens are rejected; retrying an accepted token returns only the original invitee’s existing membership without creating another event. Verify password recovery completion followed by reload does not reopen the recovery form.
 7. Confirm the retired plain-text room routes return 410 and do not change data. Confirm direct browser append RPC and table INSERT fail even for members; malformed Yjs, unauthenticated server appends, outsiders and mismatched update UUID retries must fail without durable rows. Confirm unauthenticated invitation requests fail and no secret values appear in browser bundles or responses.
 8. Record actual passing/failing steps, browser versions, domain and commit. If test credentials are unavailable, report authenticated checks as blocked, not passed. Do not use mocked CI results as proof of hosted behavior.
 
@@ -201,3 +203,12 @@ If the new frontend fails after users have appended deltas, rolling back to the 
 Migration 005 preserves delta authorship history when an ordinary member account is deleted by setting `yjs_updates.user_id` to null. It does not change the existing `rooms.created_by` foreign key: deleting the room creator account still cascades deletion of that room, its snapshot, delta history, memberships and invitations. Back up and review owned rooms before deleting a creator account; the author-history change does not provide room retention.
 
 Monitor health failures, Auth redirects, Realtime authorization, rejected append RPCs, invitation rate limits/delivery and database growth. The append log currently has no retention/compaction job; do not delete arbitrary deltas because later document reconstruction may depend on them.
+
+Migration 008 leaves `accepted_by` null for historical accepted invitations rather
+guessing the accepting identity from a current email address. Those old tokens
+remain unusable; existing membership grants are preserved. Newly accepted tokens
+can retry only for the recorded user while unexpired and still a member. Retries
+do not update acceptance timestamps or insert another join event. Removing a
+membership is not undone by a retry, and another account with the same email
+cannot reuse the token. Apply this migration before relying on ambiguous-response
+or reload recovery.
