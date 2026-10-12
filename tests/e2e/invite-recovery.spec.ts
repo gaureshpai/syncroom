@@ -62,3 +62,68 @@ test("a successful invitation retry clears the wrong-account notice across later
     ),
   ).toBe("same-document");
 });
+
+test("a failed post-acceptance snapshot retries without consuming the invitation again", async ({
+  page,
+}) => {
+  const db = backend();
+  await db.attach(page);
+  let acceptances = 0;
+  let failSnapshot = false;
+  await page.route("**/rest/v1/rpc/accept_room_invite", async (route) => {
+    if (route.request().method() === "OPTIONS") return route.fallback();
+    acceptances++;
+    if (acceptances > 1) {
+      return route.fulfill({
+        status: 400,
+        contentType: "application/json",
+        headers: { "Access-Control-Allow-Origin": new URL(page.url()).origin },
+        body: JSON.stringify({
+          code: "P0001",
+          message: "Invitation already used",
+        }),
+      });
+    }
+    failSnapshot = true;
+    return route.fallback();
+  });
+  await page.route("**/rest/v1/rpc/get_room_snapshot", async (route) => {
+    if (route.request().method() === "OPTIONS" || !failSnapshot)
+      return route.fallback();
+    failSnapshot = false;
+    return route.fulfill({
+      status: 503,
+      contentType: "application/json",
+      headers: { "Access-Control-Allow-Origin": new URL(page.url()).origin },
+      body: JSON.stringify({
+        message: "Temporary invitation snapshot failure",
+      }),
+    });
+  });
+  await signIn(page, "alice@example.com");
+  await page.goto("/?inviteToken=one-time-token");
+  await expect(
+    page.getByText("Temporary invitation snapshot failure", { exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await signInWithoutNavigation(page, "alice@example.com");
+  await expect(page.getByLabel("Document content")).toBeEnabled();
+  await expect(page).toHaveURL(/\/$/);
+  expect(acceptances).toBe(1);
+});
+
+test("incomplete callbacks report a recoverable error and remove URL credentials", async ({
+  page,
+}) => {
+  const db = backend();
+  await db.attach(page);
+  await page.goto("/?inviteToken=preserved#access_token=incomplete");
+  await expect(
+    page.getByText("Sign-in link is incomplete. Request a new link.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(page).toHaveURL(/\/\?inviteToken=preserved$/);
+  await signInWithoutNavigation(page, "alice@example.com");
+  await expect(page.getByLabel("Document content")).toBeEnabled();
+});

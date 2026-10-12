@@ -23,6 +23,24 @@ export async function consumeAuthCallback(
     url.searchParams.delete("type");
     if (!key) replace(`${url.pathname}${url.search}${url.hash}`);
   }
+  const rejected = url.searchParams.has("error") || hash.has("error");
+  if (rejected || (!key && (access !== null || refresh !== null))) {
+    url.searchParams.delete("code");
+    for (const parameter of [
+      "type",
+      "error",
+      "error_code",
+      "error_description",
+    ])
+      url.searchParams.delete(parameter);
+    url.hash = "";
+    replace(`${url.pathname}${url.search}`);
+    throw new Error(
+      rejected
+        ? "Sign-in link is invalid or expired. Request a new link."
+        : "Sign-in link is incomplete. Request a new link.",
+    );
+  }
   if (!key) return false;
   let callback = callbacks.get(client);
   if (callback?.key !== key) {

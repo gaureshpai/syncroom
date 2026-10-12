@@ -141,3 +141,93 @@ test("only a successfully consumed recovery callback enables recovery", async ()
     );
   }
 });
+
+test("accepted one-time invitations retry snapshot reads without consuming the token twice", async () => {
+  const { acceptInvitation } = await import("../features/rooms/invitation");
+  let accepted = 0;
+  let snapshots = 0;
+  const room = { id: "abcdefgh", title: "Notes", role: "member" };
+  const client = {
+    rpc: async (name: string) => {
+      if (name === "accept_room_invite") {
+        accepted++;
+        return accepted === 1
+          ? { data: room, error: null }
+          : { data: null, error: { message: "Invitation already used" } };
+      }
+      snapshots++;
+      return snapshots === 1
+        ? { data: null, error: { message: "Temporary read failure" } }
+        : { data: { ...room, members: [], changelog: [] }, error: null };
+    },
+  } as unknown as SupabaseClient;
+  await assert.rejects(
+    acceptInvitation(client, "alice", "token"),
+    /Temporary read failure/,
+  );
+  const [first, second] = await Promise.all([
+    acceptInvitation(client, "alice", "token"),
+    acceptInvitation(client, "alice", "token"),
+  ]);
+  assert.deepEqual(first, second);
+  assert.equal(first.id, room.id);
+  assert.equal(accepted, 1);
+  assert.equal(snapshots, 2);
+});
+
+test("failed invitation grants remain retryable and are scoped to the authenticated identity", async () => {
+  const { acceptInvitation } = await import("../features/rooms/invitation");
+  let accepted = 0;
+  const room = { id: "abcdefgh", title: "Notes", role: "member" };
+  const client = {
+    rpc: async (name: string) => {
+      if (name === "accept_room_invite") {
+        accepted++;
+        return accepted === 1
+          ? { data: null, error: { message: "Temporary acceptance failure" } }
+          : { data: room, error: null };
+      }
+      return { data: { ...room, members: [], changelog: [] }, error: null };
+    },
+  } as unknown as SupabaseClient;
+  await assert.rejects(
+    acceptInvitation(client, "alice", "token"),
+    /Temporary acceptance failure/,
+  );
+  await acceptInvitation(client, "alice", "token");
+  await acceptInvitation(client, "bob", "token");
+  assert.equal(accepted, 3);
+});
+
+test("rejected and incomplete callbacks scrub credentials and preserve invitation parameters", async () => {
+  const client = {
+    auth: {
+      exchangeCodeForSession: async () => {
+        throw new Error("Unexpected exchange");
+      },
+      setSession: async () => {
+        throw new Error("Unexpected session");
+      },
+    },
+  } as unknown as SupabaseClient;
+  for (const suffix of [
+    "#access_token=access",
+    "#refresh_token=refresh",
+    "#access_token=&refresh_token=",
+    "#error=access_denied&error_description=private-diagnostic&access_token=access",
+    "&error=access_denied&error_code=otp_expired&error_description=private-diagnostic",
+  ]) {
+    let path = "";
+    await assert.rejects(
+      consumeAuthCallback(
+        client,
+        `https://preview.example/?inviteToken=invite${suffix}`,
+        (value) => {
+          path = value;
+        },
+      ),
+      /Sign-in link is (invalid or expired|incomplete)\. Request a new link\./,
+    );
+    assert.equal(path, "/?inviteToken=invite");
+  }
+});
