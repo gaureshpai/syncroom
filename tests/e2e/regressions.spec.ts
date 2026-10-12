@@ -869,3 +869,218 @@ test("modified brand activation opens another tab without leaving the current ro
     await popup.close();
   }
 });
+
+for (const action of ["brand", "signout"] as const) {
+  test(`immediate ${action} leave records the latest debounced edit activity`, async ({
+    page,
+  }) => {
+    const db = backend();
+    await db.attach(page);
+    await signIn(page);
+    await createRoom(page);
+    await expect(
+      page.getByText("Saved in Supabase", { exact: true }),
+    ).toBeVisible();
+    // Hold the debounce clock: leaving must explicitly drain the pending event.
+    await page.clock.install();
+    await page.clock.pauseAt(Date.now());
+    await page.getByLabel("Document content").fill("older text");
+    await page.getByLabel("Document content").fill("latest text has four");
+    expect(db.editEvents).toEqual([]);
+    if (action === "brand") await page.locator("a.brand").click();
+    else await page.getByLabel("Sign out", { exact: true }).click();
+    await expect(
+      page.getByRole("button", {
+        name: action === "brand" ? "Create private room" : "Sign in",
+        exact: true,
+      }),
+    ).toBeVisible();
+    expect(db.editEvents).toEqual([
+      { room: [...db.rooms.keys()][0], words: "4" },
+    ]);
+    expect(db.failures.startedEditEvents).toBe(1);
+    expect(db.failures.logoutRequests).toBe(action === "brand" ? 0 : 1);
+  });
+}
+
+test("failed edit activity blocks room leave and retry records one acknowledged event", async ({
+  page,
+}) => {
+  const db = backend();
+  await db.attach(page);
+  await signIn(page);
+  await createRoom(page);
+  await expect(
+    page.getByText("Saved in Supabase", { exact: true }),
+  ).toBeVisible();
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now());
+  db.failures.editEvents = 1;
+  await page.getByLabel("Document content").fill("Activity needs a retry");
+  await page.locator("a.brand").click();
+  await expect(page.locator("p[role=alert]")).toContainText(
+    "Edit activity could not be recorded. Retry before leaving the room.",
+  );
+  await expect(page.getByLabel("Document content")).toHaveValue(
+    "Activity needs a retry",
+  );
+  expect(db.editEvents).toEqual([]);
+  expect(db.failures.logoutRequests).toBe(0);
+  await page.locator("a.brand").click();
+  await expect(
+    page.getByRole("button", { name: "Create private room" }),
+  ).toBeVisible();
+  expect(db.editEvents).toEqual([
+    { room: [...db.rooms.keys()][0], words: "4" },
+  ]);
+  expect(db.failures.startedEditEvents).toBe(2);
+});
+
+test("room leave awaits an in-flight edit event without appending it twice", async ({
+  page,
+}) => {
+  const db = backend();
+  await db.attach(page);
+  await signIn(page);
+  await createRoom(page);
+  await expect(
+    page.getByText("Saved in Supabase", { exact: true }),
+  ).toBeVisible();
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  db.failures.delayEditEvent = () => gate;
+  try {
+    await page.getByLabel("Document content").fill("One in-flight edit event");
+    await expect.poll(() => db.failures.startedEditEvents).toBe(1);
+    await page.locator("a.brand").click();
+    await expect(page.getByLabel("Document content")).toBeDisabled();
+    expect(db.editEvents).toEqual([]);
+    expect(db.failures.startedEditEvents).toBe(1);
+    release();
+    await expect(
+      page.getByRole("button", { name: "Create private room" }),
+    ).toBeVisible();
+    expect(db.editEvents).toEqual([
+      { room: [...db.rooms.keys()][0], words: "4" },
+    ]);
+    expect(db.failures.startedEditEvents).toBe(1);
+  } finally {
+    release();
+  }
+});
+
+for (const failSecond of [false, true]) {
+  test(`room leave waits for a newer activity request started by another drainer${failSecond ? " and preserves its failed retry" : ""}`, async ({
+    page,
+  }) => {
+    const db = backend();
+    await db.attach(page);
+    await signIn(page);
+    await createRoom(page);
+    await expect(
+      page.getByText("Saved in Supabase", { exact: true }),
+    ).toBeVisible();
+    let releaseFirst: () => void = () => {};
+    let releaseSecond: () => void = () => {};
+    const first = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const second = new Promise<void>((resolve) => {
+      releaseSecond = resolve;
+    });
+    db.failures.delayEditEvent = () =>
+      db.failures.startedEditEvents === 1 ? first : second;
+    try {
+      await page.getByLabel("Document content").fill("First event");
+      await expect.poll(() => db.failures.startedEditEvents).toBe(1);
+      await page
+        .getByLabel("Document content")
+        .fill("The newer event has six words");
+      await page.locator("a.brand").click();
+      await expect(page.getByLabel("Document content")).toBeDisabled();
+      await expect(
+        page.getByText("Saved in Supabase", { exact: true }),
+      ).toBeVisible();
+      releaseFirst();
+      await expect.poll(() => db.failures.startedEditEvents).toBe(2);
+      await expect(page.getByLabel("Document content")).toHaveValue(
+        "The newer event has six words",
+      );
+      await expect(page.getByLabel("Document content")).toBeDisabled();
+      expect(db.editEvents).toEqual([
+        { room: [...db.rooms.keys()][0], words: "2" },
+      ]);
+      if (failSecond) db.failures.editEvents = 1;
+      releaseSecond();
+      if (failSecond) {
+        await expect(page.locator("p[role=alert]")).toContainText(
+          "Edit activity could not be recorded. Retry before leaving the room.",
+        );
+        await expect(page.getByLabel("Document content")).toHaveValue(
+          "The newer event has six words",
+        );
+        expect(db.editEvents).toHaveLength(1);
+        await page.locator("a.brand").click();
+      }
+      await expect(
+        page.getByRole("button", { name: "Create private room" }),
+      ).toBeVisible();
+      expect(db.editEvents).toEqual([
+        { room: [...db.rooms.keys()][0], words: "2" },
+        { room: [...db.rooms.keys()][0], words: "6" },
+      ]);
+      expect(db.failures.startedEditEvents).toBe(failSecond ? 3 : 2);
+      expect(db.failures.logoutRequests).toBe(0);
+    } finally {
+      releaseFirst();
+      releaseSecond();
+    }
+  });
+}
+
+test("a failed older activity request cannot strand a newer debounced edit", async ({
+  page,
+}) => {
+  const db = backend();
+  await db.attach(page);
+  await signIn(page);
+  await createRoom(page);
+  await expect(
+    page.getByText("Saved in Supabase", { exact: true }),
+  ).toBeVisible();
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now());
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  db.failures.delayEditEvent = () =>
+    db.failures.startedEditEvents === 1 ? gate : Promise.resolve();
+  db.failures.editEvents = 1;
+  try {
+    await page.getByLabel("Document content").fill("Older event");
+    await page.clock.fastForward(901);
+    await expect.poll(() => db.failures.startedEditEvents).toBe(1);
+    await page
+      .getByLabel("Document content")
+      .fill("The newer event has six words");
+    // Fire B's debounce while A is still pending. Both drainers now await A.
+    await page.clock.fastForward(901);
+    expect(db.failures.startedEditEvents).toBe(1);
+    release();
+    await expect
+      .poll(() => db.editEvents)
+      .toEqual([{ room: [...db.rooms.keys()][0], words: "6" }]);
+    expect(db.failures.startedEditEvents).toBe(2);
+    await expect(page.getByLabel("Document content")).toHaveValue(
+      "The newer event has six words",
+    );
+    await expect(page.getByLabel("Document content")).toBeEnabled();
+    await expect(page.locator("p[role=alert]")).toHaveCount(0);
+    expect(db.failures.logoutRequests).toBe(0);
+  } finally {
+    release();
+  }
+});

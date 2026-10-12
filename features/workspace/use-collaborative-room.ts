@@ -2,7 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import type { RoomConnection } from "../../lib/yjs-room";
 
 type Status = "connecting" | "connected" | "synced" | "disconnected" | "error";
-export function useCollaborativeRoom(roomId: string, initialTitle: string) {
+export function useCollaborativeRoom(
+  roomId: string,
+  initialTitle: string,
+  hasPendingActivity?: () => boolean,
+) {
+  const pendingActivity = useRef(hasPendingActivity);
+  pendingActivity.current = hasPendingActivity;
   const [content, setContent] = useState("");
   const [titleDraft, setTitleDraft] = useState(initialTitle);
   const [roomStatus, setRoomStatus] = useState<Status>("connecting");
@@ -15,6 +21,16 @@ export function useCollaborativeRoom(roomId: string, initialTitle: string) {
   useEffect(() => {
     let active = true;
     let connection: RoomConnection | undefined;
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      if (!connection?.hasPendingChanges && !pendingActivity.current?.())
+        return;
+      event.preventDefault();
+      // Register before constructing the provider: its window listener destroys
+      // the live room even when the user subsequently cancels the close prompt.
+      event.stopImmediatePropagation();
+      event.returnValue = "Unsaved changes";
+    };
+    window.addEventListener("beforeunload", beforeUnload, true);
     setContent("");
     setTitleDraft(seed.current.title);
     setSaved(false);
@@ -39,7 +55,8 @@ export function useCollaborativeRoom(roomId: string, initialTitle: string) {
             }
           },
           (value) => {
-            if (active) setSaved(value);
+            if (!active) return;
+            setSaved(value);
           },
         );
         roomRef.current = connection;
@@ -49,6 +66,7 @@ export function useCollaborativeRoom(roomId: string, initialTitle: string) {
       });
     return () => {
       active = false;
+      window.removeEventListener("beforeunload", beforeUnload, true);
       roomRef.current = null;
       void connection?.disconnect();
     };

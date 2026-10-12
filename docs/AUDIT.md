@@ -222,3 +222,62 @@ details as absent display metadata; all other validation remains strict. Actual
 PostgreSQL JSON rows and decoder regressions verify this compatibility without
 mutating historical production data. New browser scenarios require current-head
 CI before they can be counted as passed.
+
+### Follow-up 35: native unload and edit-activity drain
+
+Two subsequent Codex findings concern closing a tab with accepted pending writes
+and leaving before the edit-activity debounce expires. The connection exposes its
+actual persistence queue state, and the hook conditionally registers a native
+beforeunload warning while writes remain unacknowledged. Clean and merely
+hydrated rooms do not acquire the warning. Browser tests cancel native tab close
+for pending document and title writes, then verify closure after acknowledgement.
+Guarded room leave and signout explicitly drain the latest pending edit event and
+wait for any already-started event. Failed events retain their payload for retry;
+snapshot refresh failures do not resubmit acknowledged events. Four additional
+UI regressions exercise these activity transitions. These new browser cases are
+pending actual current-head CI verification; local type/lint checks alone do not
+establish browser success. Activity logging is not exactly-once across ambiguous
+network failures. A user who confirms the browser warning or forcibly terminates
+the process can still discard pending work; no durable offline queue is supplied.
+
+Initial follow-up 35 Actions run 38164808845 passed 92 executable tests and
+20 smoke contracts but failed three of 37 browser cases (34 passed). Native
+close cancellation exposed the upstream provider destroying its connection in
+a bubbling beforeunload handler. The guard now runs in capture and prevents
+that premature teardown while the browser prompts. Hydration-only bootstrap
+writes remain durable but do not prompt; accepted user and peer changes do.
+An independent review also found a newer activity request could start while
+leave awaited its predecessor. The drain rechecks each in-flight request, with
+success and failed-newer-request retry browser regressions. These amended
+scenarios require fresh CI; the earlier failed run is not a passing result.
+
+The second follow-up 35 run 38200913396 passed 93 executable tests, 20 smoke
+contracts and 37 browser cases, but both cancelled-close save cases still failed.
+At the window event target, capture alone did not establish listener precedence.
+The guarded hook listener now registers before provider construction and stays
+for the room lifetime, checking accepted pending changes at event time. The
+provider itself already registers a permanent beforeunload listener. Clean rooms
+do not prompt, and no private provider fields or dependencies are changed.
+Fresh browser verification is required; prior cancelled-close failures remain
+documented.
+
+Follow-up 35 run 38201279249 passed all 93 executable tests, 20 smoke
+contracts and all 39 browser cases, including native cancelled-close recovery.
+Codex then identified a superseded activity failure could strand a newer payload
+whose debounce had already fired. Requests now carry their edit version; owners
+and waiting drainers continue after only superseded failures, while a current
+failure still requires explicit retry. A clock-controlled regression holds the
+older request, fires the newer debounce, fails the older RPC and requires the
+latest event to be acknowledged without another edit or room leave. The new
+40th browser scenario requires current-head CI before it is counted as passed.
+
+Follow-up 35 run 38201682797 passed all 40 browser cases, 93 executable
+tests and 20 smoke contracts, including automatic progress after a superseded
+activity failure. Subsequent review identified native close could abandon a
+rename RPC after its CRDT update was acknowledged. The unload condition now
+also tracks outstanding/failed rename work and pending/in-flight edit activity.
+Three additional native cases hold or fail those business operations after
+document acknowledgement, cancel closure, recover and then close cleanly.
+They await the client-acknowledgement snapshot refresh rather than treating
+the mock server write as proof of client acknowledgement. Fresh 43-case CI
+is required before these new scenarios are reported as passing.

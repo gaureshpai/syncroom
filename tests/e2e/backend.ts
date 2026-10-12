@@ -49,6 +49,7 @@ export function backend() {
     room: string;
     id: string;
   }[] = [];
+  const editEvents: { room: string; words: string }[] = [];
   const failures: {
     readinessAvailable: boolean;
     readinessRequests: number;
@@ -59,6 +60,9 @@ export function backend() {
     callbackExchanges: number;
     logoutRequests: number;
     startedWrites: number;
+    editEvents: number;
+    startedEditEvents: number;
+    delayEditEvent?: () => Promise<void>;
     delayWrite?: () => Promise<void>;
     delayRename?: () => Promise<void>;
     delaySnapshot?: () => Promise<void>;
@@ -72,6 +76,8 @@ export function backend() {
     callbackExchanges: 0,
     logoutRequests: 0,
     startedWrites: 0,
+    editEvents: 0,
+    startedEditEvents: 0,
   };
   const sockets = new Map<WebSocketRoute, string>();
   async function attach(page: Page) {
@@ -247,6 +253,18 @@ export function backend() {
         return reply({ message: "Direct browser appends are forbidden" }, 403);
       }
       if (url.pathname.includes("/rpc/record_room_event")) {
+        if (body.p_action === "document_edited") {
+          failures.startedEditEvents++;
+          if (failures.delayEditEvent) await failures.delayEditEvent();
+          if (failures.editEvents > 0) {
+            failures.editEvents--;
+            return reply({ message: "Activity temporarily unavailable" }, 500);
+          }
+          editEvents.push({
+            room: body.p_room_id,
+            words: body.p_details.words,
+          });
+        }
         if (body.p_action === "room_renamed") {
           failures.startedRenames++;
           if (failures.delayRename) {
@@ -344,7 +362,7 @@ export function backend() {
       socket.onClose(() => sockets.delete(socket));
     });
   }
-  return { attach, rooms, updates, failures };
+  return { attach, rooms, updates, failures, editEvents };
 }
 export async function signIn(page: Page, email = "alice@example.com") {
   await page.goto("/");

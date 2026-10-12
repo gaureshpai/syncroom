@@ -32,6 +32,18 @@ export function Workspace({
   >({});
   const [editorError, setEditorError] = useState("");
   const activityError = Object.values(activityErrors).filter(Boolean).join(" ");
+  const renameOutstanding = useRef(0);
+  const renameVersion = useRef(0);
+  const renameQueue = useRef<Promise<void>>(Promise.resolve());
+  const renameFailure = useRef("");
+  const editVersion = useRef(0);
+  const pendingEdit = useRef<{ version: number; words: string } | undefined>(
+    undefined,
+  );
+  const editRequest = useRef<
+    { version: number; promise: Promise<void> } | undefined
+  >(undefined);
+  const editTimer = useRef<number | undefined>(undefined);
   const {
     content,
     setContent,
@@ -42,7 +54,14 @@ export function Workspace({
     setSaved,
     roomRef,
     titleRef,
-  } = useCollaborativeRoom(room.id, room.title);
+  } = useCollaborativeRoom(room.id, room.title, () =>
+    Boolean(
+      renameOutstanding.current ||
+        renameFailure.current ||
+        pendingEdit.current ||
+        editRequest.current,
+    ),
+  );
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
   const [panel, setPanel] = useState<"changelog" | "members">("changelog");
   const [showLearn, setShowLearn] = useState(false);
@@ -51,11 +70,6 @@ export function Workspace({
   const [inviteStatus, setInviteStatus] = useState("");
   const [inviteBusy, setInviteBusy] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
-  const renameVersion = useRef(0);
-  const renameQueue = useRef<Promise<void>>(Promise.resolve());
-  const renameFailure = useRef("");
-  const editVersion = useRef(0);
-  const editTimer = useRef<number | undefined>(undefined);
   const wordCount = useMemo(
     () => (content.trim() ? content.trim().split(/\s+/).length : 0),
     [content],
@@ -78,23 +92,70 @@ export function Workspace({
   ) {
     setActivityErrors((current) => ({ ...current, [operation]: message }));
   }
+  async function flushEditActivity() {
+    if (editTimer.current) window.clearTimeout(editTimer.current);
+    editTimer.current = undefined;
+    // Await an already-started event instead of submitting the same event twice.
+    while (supabase) {
+      // Another drainer can start the next event before this await resumes.
+      // Recheck both the in-flight request and pending payload every iteration.
+      if (editRequest.current) {
+        const request = editRequest.current;
+        try {
+          await request.promise;
+        } catch (error) {
+          // A failed old event must not strand a newer debounced edit.
+          // The current event still requires explicit retry on failure.
+          if (editVersion.current <= request.version) throw error;
+        }
+        continue;
+      }
+      if (!pendingEdit.current) return;
+      const event = pendingEdit.current;
+      pendingEdit.current = undefined;
+      const request = (async () => {
+        try {
+          await new RoomApi(supabase).record(room.id, "document_edited", {
+            words: event.words,
+          });
+          if (event.version === editVersion.current) reportActivity("edit", "");
+          // A failed snapshot refresh must not turn an acknowledged event into
+          // a pending event and cause it to be appended again.
+          void refresh().catch(() => {});
+        } catch (error) {
+          if (
+            !pendingEdit.current ||
+            pendingEdit.current.version < event.version
+          )
+            pendingEdit.current = event;
+          if (event.version === editVersion.current)
+            reportActivity("edit", errorMessage(error));
+          throw error;
+        }
+      })();
+      const inFlight = { version: event.version, promise: request };
+      editRequest.current = inFlight;
+      try {
+        await request;
+      } catch (error) {
+        if (editVersion.current <= event.version) throw error;
+      } finally {
+        if (editRequest.current === inFlight) editRequest.current = undefined;
+      }
+    }
+  }
   function recordEdit(nextContent: string) {
     if (!supabase) return;
     const version = ++editVersion.current;
+    pendingEdit.current = {
+      version,
+      words: String(
+        nextContent.trim() ? nextContent.trim().split(/\s+/).length : 0,
+      ),
+    };
     if (editTimer.current) window.clearTimeout(editTimer.current);
-    editTimer.current = window.setTimeout(async () => {
-      try {
-        await new RoomApi(supabase).record(room.id, "document_edited", {
-          words: String(
-            nextContent.trim() ? nextContent.trim().split(/\s+/).length : 0,
-          ),
-        });
-        if (version === editVersion.current) reportActivity("edit", "");
-        await refresh();
-      } catch (error) {
-        if (version === editVersion.current)
-          reportActivity("edit", errorMessage(error));
-      }
+    editTimer.current = window.setTimeout(() => {
+      void flushEditActivity().catch(() => {});
     }, 900);
   }
   function saveTitle() {
@@ -109,6 +170,7 @@ export function Workspace({
       replaceRoomTitle(roomRef.current, nextTitle);
       if (supabase) {
         const version = ++renameVersion.current;
+        renameOutstanding.current++;
         // Ordering the requests also orders their database writes. Callback
         // version guards alone cannot stop an older RPC overwriting the title.
         renameQueue.current = renameQueue.current
@@ -131,6 +193,9 @@ export function Workspace({
               renameFailure.current = errorMessage(error);
               reportActivity("rename", renameFailure.current);
             }
+          })
+          .finally(() => {
+            renameOutstanding.current--;
           });
       }
     }
@@ -190,6 +255,13 @@ export function Workspace({
         throw new Error(
           `Room title could not be recorded. Retry the rename before ${action}.`,
         );
+      try {
+        await flushEditActivity();
+      } catch {
+        throw new Error(
+          `Edit activity could not be recorded. Retry before ${action}.`,
+        );
+      }
       // Peers can enqueue durable updates while the rename queue is draining.
       // Acknowledging the earlier snapshot does not acknowledge those updates.
       if (roomRef.current && !(await roomRef.current.flush()))
