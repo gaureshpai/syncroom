@@ -281,3 +281,13 @@ document acknowledgement, cancel closure, recover and then close cleanly.
 They await the client-acknowledgement snapshot refresh rather than treating
 the mock server write as proof of client acknowledgement. Fresh 43-case CI
 is required before these new scenarios are reported as passing.
+
+
+The consolidated release head d5e6c26 passed 93 executable tests, 20 smoke
+contracts and 43 browser cases in Actions 38202911238. Final Codex review found
+the architecture learning card still taught retired snapshot upserts. The guide
+now describes the authenticated validated immutable append path and read-only
+legacy seeds. A rendered regression opens/closes the guide while an append is
+held, verifies acknowledgement without reconnecting, then reloads/rejoins and
+checks durable content. This correction amends the release PR rather than
+creating a cosmetic-only PR; its new 44th browser scenario needs fresh CI.

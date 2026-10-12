@@ -1084,3 +1084,57 @@ test("a failed older activity request cannot strand a newer debounced edit", asy
     release();
   }
 });
+
+test("the architecture guide describes trusted appends without interrupting durable edits", async ({
+  page,
+}) => {
+  const db = backend();
+  await db.attach(page);
+  await signIn(page);
+  await createRoom(page);
+  await expect(
+    page.getByText("Saved in Supabase", { exact: true }),
+  ).toBeVisible();
+  const probes = db.failures.readinessRequests;
+  const writes = db.failures.startedWrites;
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  db.failures.delayWrite = () => gate;
+  try {
+    await page
+      .getByLabel("Document content")
+      .fill("Edits survive opening the architecture guide");
+    await page
+      .getByRole("button", { name: "Learn the stack", exact: true })
+      .click();
+    const guide = page.getByRole("dialog", {
+      name: "What happens when you type",
+    });
+    await expect(guide).toBeVisible();
+    await expect(guide).toContainText("authenticated updates endpoint");
+    await expect(guide).toContainText("yjs_updates");
+    await expect(guide).toContainText("read-only legacy seeds");
+    await expect(guide).not.toContainText("SupabasePersistence upserts");
+    await expect.poll(() => db.failures.startedWrites).toBeGreaterThan(writes);
+    release();
+    await expect(
+      page.getByText("Saved in Supabase", { exact: true }),
+    ).toBeVisible();
+    await guide.getByRole("button", { name: "Back to document" }).click();
+    await expect(guide).toHaveCount(0);
+    await expect(page.getByLabel("Document content")).toHaveValue(
+      "Edits survive opening the architecture guide",
+    );
+    expect(db.failures.readinessRequests).toBe(probes);
+    const [id, room] = [...db.rooms.entries()][0];
+    await page.reload();
+    await joinRoom(page, id, room.password);
+    await expect(page.getByLabel("Document content")).toHaveValue(
+      "Edits survive opening the architecture guide",
+    );
+  } finally {
+    release();
+  }
+});

@@ -608,7 +608,9 @@ export function Workspace({
             <p className="learn-intro">
               This room is not a mock document. The textarea writes to a shared
               Y.Text, Yjs encodes a CRDT update, Supabase Realtime carries it
-              over a WebSocket, and Supabase Postgres stores the latest state.
+              over a WebSocket on a private channel, and an authenticated
+              endpoint validates immutable updates before appending them to
+              Supabase Postgres.
             </p>
             <div className="map-grid">
               <div className="map-card">
@@ -640,8 +642,12 @@ export function Workspace({
                 <span className="map-number">04</span>
                 <b>Persistent state</b>
                 <p>
-                  SupabasePersistence upserts the encoded Yjs state into the
-                  room row. The editor stays locked if persistence fails.
+                  RoomPersistence sends updates through the authenticated
+                  updates endpoint. The server validates each update before
+                  appending it to yjs_updates. Existing yjs_documents snapshots
+                  are read-only legacy seeds; saved means the update was
+                  acknowledged, and editing stays locked until the append path
+                  is ready.
                 </p>
               </div>
             </div>
