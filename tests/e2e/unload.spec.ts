@@ -49,6 +49,12 @@ for (const change of ["document", "title"] as const) {
       await expect(
         page.getByText("Saved in Supabase", { exact: true }),
       ).toBeVisible();
+      if (change === "document")
+        await expect.poll(() => db.editEvents.length).toBe(1);
+      else
+        await expect
+          .poll(() => [...db.rooms.values()][0].title)
+          .toBe("Keep this pending title");
       let unexpectedDialogs = 0;
       page.on("dialog", async (unexpected) => {
         unexpectedDialogs++;
@@ -98,3 +104,89 @@ test("a hydrated room without pending writes closes without an unsaved warning",
     await context.close();
   }
 });
+
+for (const operation of [
+  "pending rename",
+  "failed rename",
+  "pending activity",
+] as const) {
+  test(`native close warns about ${operation} after the document is acknowledged`, async ({
+    browser,
+  }) => {
+    const context = await browser.newContext();
+    const db = backend();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    try {
+      const page = await context.newPage();
+      await db.attach(page);
+      await signIn(page);
+      await page.getByLabel("Room name").fill("Business unload regression");
+      await page.getByRole("button", { name: "Create private room" }).click();
+      await expect(
+        page.getByText("Saved in Supabase", { exact: true }),
+      ).toBeVisible();
+      if (operation === "pending activity") {
+        db.failures.delayEditEvent = () => gate;
+        await page
+          .getByLabel("Document content")
+          .fill("Activity remains pending after acknowledgement");
+        await expect.poll(() => db.failures.startedEditEvents).toBe(1);
+      } else {
+        if (operation === "pending rename")
+          db.failures.delayRename = () => gate;
+        else db.failures.renames = 1;
+        await page
+          .getByLabel("Project name")
+          .fill("Business rename needs acknowledgement");
+        await page.getByLabel("Project name").press("Enter");
+        await expect.poll(() => db.failures.startedRenames).toBe(1);
+        if (operation === "failed rename")
+          await expect(page.locator("p[role=alert]")).toContainText(
+            "Rename temporarily unavailable",
+          );
+      }
+      await expect(
+        page.getByText("Saved in Supabase", { exact: true }),
+      ).toBeVisible();
+      const warning = page.waitForEvent("dialog");
+      await page.close({ runBeforeUnload: true });
+      const dialog = await warning;
+      expect(dialog.type()).toBe("beforeunload");
+      await dialog.dismiss();
+      expect(page.isClosed()).toBe(false);
+      // Snapshot refresh is initiated only after the business RPC is
+      // acknowledged by the client, not merely when the mock server writes it.
+      const refreshed = page.waitForResponse((response) =>
+        response.url().includes("/rpc/get_room_snapshot"),
+      );
+      if (operation === "failed rename") {
+        await page.getByLabel("Project name").press("Enter");
+        await expect(page.locator("p[role=alert]")).toHaveCount(0);
+      } else release();
+      await refreshed;
+      if (operation === "pending activity")
+        await expect.poll(() => db.editEvents.length).toBe(1);
+      else
+        await expect
+          .poll(() => [...db.rooms.values()][0].title)
+          .toBe("Business rename needs acknowledgement");
+      await expect(
+        page.getByText("Saved in Supabase", { exact: true }),
+      ).toBeVisible();
+      let unexpectedDialogs = 0;
+      page.on("dialog", async (unexpected) => {
+        unexpectedDialogs++;
+        await unexpected.dismiss();
+      });
+      await page.close({ runBeforeUnload: true });
+      await expect.poll(() => page.isClosed()).toBe(true);
+      expect(unexpectedDialogs).toBe(0);
+    } finally {
+      release();
+      await context.close();
+    }
+  });
+}

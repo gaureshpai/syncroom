@@ -32,25 +32,7 @@ export function Workspace({
   >({});
   const [editorError, setEditorError] = useState("");
   const activityError = Object.values(activityErrors).filter(Boolean).join(" ");
-  const {
-    content,
-    setContent,
-    titleDraft,
-    setTitleDraft,
-    roomStatus,
-    saved,
-    setSaved,
-    roomRef,
-    titleRef,
-  } = useCollaborativeRoom(room.id, room.title);
-  const editorRef = useRef<HTMLTextAreaElement | null>(null);
-  const [panel, setPanel] = useState<"changelog" | "members">("changelog");
-  const [showLearn, setShowLearn] = useState(false);
-  const [showShare, setShowShare] = useState(false);
-  const [inviteEmail, setInviteEmail] = useState("");
-  const [inviteStatus, setInviteStatus] = useState("");
-  const [inviteBusy, setInviteBusy] = useState(false);
-  const [signingOut, setSigningOut] = useState(false);
+  const renameOutstanding = useRef(0);
   const renameVersion = useRef(0);
   const renameQueue = useRef<Promise<void>>(Promise.resolve());
   const renameFailure = useRef("");
@@ -62,6 +44,32 @@ export function Workspace({
     { version: number; promise: Promise<void> } | undefined
   >(undefined);
   const editTimer = useRef<number | undefined>(undefined);
+  const {
+    content,
+    setContent,
+    titleDraft,
+    setTitleDraft,
+    roomStatus,
+    saved,
+    setSaved,
+    roomRef,
+    titleRef,
+  } = useCollaborativeRoom(room.id, room.title, () =>
+    Boolean(
+      renameOutstanding.current ||
+        renameFailure.current ||
+        pendingEdit.current ||
+        editRequest.current,
+    ),
+  );
+  const editorRef = useRef<HTMLTextAreaElement | null>(null);
+  const [panel, setPanel] = useState<"changelog" | "members">("changelog");
+  const [showLearn, setShowLearn] = useState(false);
+  const [showShare, setShowShare] = useState(false);
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteStatus, setInviteStatus] = useState("");
+  const [inviteBusy, setInviteBusy] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const wordCount = useMemo(
     () => (content.trim() ? content.trim().split(/\s+/).length : 0),
     [content],
@@ -162,6 +170,7 @@ export function Workspace({
       replaceRoomTitle(roomRef.current, nextTitle);
       if (supabase) {
         const version = ++renameVersion.current;
+        renameOutstanding.current++;
         // Ordering the requests also orders their database writes. Callback
         // version guards alone cannot stop an older RPC overwriting the title.
         renameQueue.current = renameQueue.current
@@ -184,6 +193,9 @@ export function Workspace({
               renameFailure.current = errorMessage(error);
               reportActivity("rename", renameFailure.current);
             }
+          })
+          .finally(() => {
+            renameOutstanding.current--;
           });
       }
     }

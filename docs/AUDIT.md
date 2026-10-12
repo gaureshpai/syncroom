@@ -270,3 +270,14 @@ failure still requires explicit retry. A clock-controlled regression holds the
 older request, fires the newer debounce, fails the older RPC and requires the
 latest event to be acknowledged without another edit or room leave. The new
 40th browser scenario requires current-head CI before it is counted as passed.
+
+Follow-up 35 run 38201682797 passed all 40 browser cases, 93 executable
+tests and 20 smoke contracts, including automatic progress after a superseded
+activity failure. Subsequent review identified native close could abandon a
+rename RPC after its CRDT update was acknowledged. The unload condition now
+also tracks outstanding/failed rename work and pending/in-flight edit activity.
+Three additional native cases hold or fail those business operations after
+document acknowledgement, cancel closure, recover and then close cleanly.
+They await the client-acknowledgement snapshot refresh rather than treating
+the mock server write as proof of client acknowledgement. Fresh 43-case CI
+is required before these new scenarios are reported as passing.
