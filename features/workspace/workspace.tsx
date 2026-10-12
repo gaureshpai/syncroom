@@ -58,7 +58,9 @@ export function Workspace({
   const pendingEdit = useRef<{ version: number; words: string } | undefined>(
     undefined,
   );
-  const editRequest = useRef<Promise<void> | undefined>(undefined);
+  const editRequest = useRef<
+    { version: number; promise: Promise<void> } | undefined
+  >(undefined);
   const editTimer = useRef<number | undefined>(undefined);
   const wordCount = useMemo(
     () => (content.trim() ? content.trim().split(/\s+/).length : 0),
@@ -90,7 +92,14 @@ export function Workspace({
       // Another drainer can start the next event before this await resumes.
       // Recheck both the in-flight request and pending payload every iteration.
       if (editRequest.current) {
-        await editRequest.current;
+        const request = editRequest.current;
+        try {
+          await request.promise;
+        } catch (error) {
+          // A failed old event must not strand a newer debounced edit.
+          // The current event still requires explicit retry on failure.
+          if (editVersion.current <= request.version) throw error;
+        }
         continue;
       }
       if (!pendingEdit.current) return;
@@ -116,11 +125,14 @@ export function Workspace({
           throw error;
         }
       })();
-      editRequest.current = request;
+      const inFlight = { version: event.version, promise: request };
+      editRequest.current = inFlight;
       try {
         await request;
+      } catch (error) {
+        if (editVersion.current <= event.version) throw error;
       } finally {
-        if (editRequest.current === request) editRequest.current = undefined;
+        if (editRequest.current === inFlight) editRequest.current = undefined;
       }
     }
   }

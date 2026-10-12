@@ -1039,3 +1039,48 @@ for (const failSecond of [false, true]) {
     }
   });
 }
+
+test("a failed older activity request cannot strand a newer debounced edit", async ({
+  page,
+}) => {
+  const db = backend();
+  await db.attach(page);
+  await signIn(page);
+  await createRoom(page);
+  await expect(
+    page.getByText("Saved in Supabase", { exact: true }),
+  ).toBeVisible();
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now());
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  db.failures.delayEditEvent = () =>
+    db.failures.startedEditEvents === 1 ? gate : Promise.resolve();
+  db.failures.editEvents = 1;
+  try {
+    await page.getByLabel("Document content").fill("Older event");
+    await page.clock.fastForward(901);
+    await expect.poll(() => db.failures.startedEditEvents).toBe(1);
+    await page
+      .getByLabel("Document content")
+      .fill("The newer event has six words");
+    // Fire B's debounce while A is still pending. Both drainers now await A.
+    await page.clock.fastForward(901);
+    expect(db.failures.startedEditEvents).toBe(1);
+    release();
+    await expect
+      .poll(() => db.editEvents)
+      .toEqual([{ room: [...db.rooms.keys()][0], words: "6" }]);
+    expect(db.failures.startedEditEvents).toBe(2);
+    await expect(page.getByLabel("Document content")).toHaveValue(
+      "The newer event has six words",
+    );
+    await expect(page.getByLabel("Document content")).toBeEnabled();
+    await expect(page.locator("p[role=alert]")).toHaveCount(0);
+    expect(db.failures.logoutRequests).toBe(0);
+  } finally {
+    release();
+  }
+});

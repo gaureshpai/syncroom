@@ -260,3 +260,13 @@ provider itself already registers a permanent beforeunload listener. Clean rooms
 do not prompt, and no private provider fields or dependencies are changed.
 Fresh browser verification is required; prior cancelled-close failures remain
 documented.
+
+Follow-up 35 run 38201279249 passed all 93 executable tests, 20 smoke
+contracts and all 39 browser cases, including native cancelled-close recovery.
+Codex then identified a superseded activity failure could strand a newer payload
+whose debounce had already fired. Requests now carry their edit version; owners
+and waiting drainers continue after only superseded failures, while a current
+failure still requires explicit retry. A clock-controlled regression holds the
+older request, fires the newer debounce, fails the older RPC and requires the
+latest event to be acknowledged without another edit or room leave. The new
+40th browser scenario requires current-head CI before it is counted as passed.
