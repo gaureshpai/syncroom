@@ -250,3 +250,13 @@ An independent review also found a newer activity request could start while
 leave awaited its predecessor. The drain rechecks each in-flight request, with
 success and failed-newer-request retry browser regressions. These amended
 scenarios require fresh CI; the earlier failed run is not a passing result.
+
+The second follow-up 35 run 38200913396 passed 93 executable tests, 20 smoke
+contracts and 37 browser cases, but both cancelled-close save cases still failed.
+At the window event target, capture alone did not establish listener precedence.
+The guarded hook listener now registers before provider construction and stays
+for the room lifetime, checking accepted pending changes at event time. The
+provider itself already registers a permanent beforeunload listener. Clean rooms
+do not prompt, and no private provider fields or dependencies are changed.
+Fresh browser verification is required; prior cancelled-close failures remain
+documented.
