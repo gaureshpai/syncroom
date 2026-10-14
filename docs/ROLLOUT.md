@@ -30,7 +30,29 @@ pnpm test:e2e
 
 These browser tests use simulated services. Run the real two-user checks in section 5 separately. The migration integration test upgrades the original schema and reapplies the files; it does not inspect your hosted schema drift.
 
-## 2. Apply SQL in order
+## 2. Apply the database schema
+
+### Single-file setup or upgrade (recommended manual path)
+
+After the backup, staging and maintenance steps above, open `supabase/schema.sql`
+from the reviewed release commit, paste the **entire file** into Supabase SQL Editor
+and Run. Do not add another transaction wrapper. The file includes `BEGIN`/`COMMIT`,
+all database changes through 008, and the PostgREST schema-cache reload. It supports
+fresh projects and upgrades from this repository's original schema or migrations
+001–008; rerunning it preserves existing rows. It is not an arbitrary schema-diff
+engine: custom columns, policies and grants still require inspection below.
+
+If any statement fails, stop. If using a persistent SQL session, issue `ROLLBACK`
+before retrying the complete corrected file. A lock timeout means no upgrade was
+committed; coordinate maintenance instead of running selected fragments. The final
+result reports database schema application only, not working Auth, email or live
+collaboration. This manual path does not populate Supabase CLI migration history.
+
+Continue with the inspection queries below and configuration/hosted verification
+in sections 3–5. Vercel environment variables and Supabase Auth settings cannot be
+configured by this SQL file.
+
+### Alternative: ordered migration files
 
 For an **existing** Syncroom database, use these files from the reviewed release commit, in this exact order:
 
@@ -45,7 +67,7 @@ For an **existing** Syncroom database, use these files from the reviewed release
 | 7 | `supabase/migrations/007_append_readiness.sql` | Read-only server append readiness and member authorization before editor unlock |
 | 8 | `supabase/migrations/008_idempotent_invite_acceptance.sql` | Record the original invitee and safely retry accepted invitations without regranting revoked membership |
 
-For a **new empty** project, run `supabase/schema.sql` instead; it contains the consolidated final schema. Do not treat that file as a substitute for inspecting an existing database upgrade.
+For a **new empty** project, use the single-file path above. For an existing project, choose either the single-file path or the ordered migrations; do not run both as separate release steps.
 
 In Supabase SQL Editor, review and execute each migration in order and stop on the first error. Alternatively, use `psql` with a direct database connection supplied securely through your environment. From repository root:
 
@@ -212,3 +234,4 @@ do not update acceptance timestamps or insert another join event. Removing a
 membership is not undone by a retry, and another account with the same email
 cannot reuse the token. Apply this migration before relying on ambiguous-response
 or reload recovery.
+

@@ -26,7 +26,7 @@ The app first requires a Supabase magic link. After sign in, create or join a
 room with its code and password. The editor remains locked until the room is
 authorized, the authenticated server append-readiness check succeeds, and the
 Realtime provider reports `synced`. Missing server credentials or SQL keeps editing
-disabled. Existing databases must apply all migrations 001–008 in order; follow
+disabled. Run the entire `supabase/schema.sql` for fresh or existing databases (includes upgrades 001–008); follow
 [the rollout runbook](docs/ROLLOUT.md) for backup, staging and coordinated cutover.
 
 ## Deploy to Vercel
@@ -93,3 +93,4 @@ Never embed the shared secret in a public frontend. This is a private-hosting
 access gate, not Supabase per-user membership. Per-room JWT authorization,
 TLS termination and a persistent volume remain deployment responsibilities.
 `/health` is liveness only. No Render settings were changed by this audit.
+

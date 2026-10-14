@@ -32,7 +32,7 @@ Run `pnpm dev` and open `http://localhost:3000`. The SQL setup is in
 [`supabase/schema.sql`](supabase/schema.sql).
 
 For the complete free collaboration setup, see [YJS_SETUP.md](YJS_SETUP.md).
-For an existing deployment, follow [the ordered migration and rollout runbook](docs/ROLLOUT.md) before deploying the audit changes.
+For a fresh or existing Syncroom database, run the entire `supabase/schema.sql` once in Supabase SQL Editor. It includes upgrades through 008 and can be rerun. Back up and rehearse first; close old editor tabs during cutover. See [the rollout runbook](docs/ROLLOUT.md) for deployment and hosted verification. SQL does not configure Vercel secrets, Auth redirects or email.
 
 ## Environment variables
 

@@ -1,3 +1,11 @@
+-- Syncroom database setup and upgrade (through migration 008).
+-- Run this ENTIRE file in Supabase SQL Editor after backup/staging verification.
+-- Supports a fresh project and the repository's original/001-008 schemas.
+-- Preserves existing rows; custom schema drift requires separate review.
+-- Close old editor tabs before upgrading. Auth, email and Vercel settings are separate.
+begin;
+set local lock_timeout = '10s';
+
 create extension if not exists pgcrypto;
 
 create table if not exists public.rooms (
@@ -42,6 +50,11 @@ create table if not exists public.room_invites (
   accepted_by uuid references auth.users(id) on delete set null,
   created_at timestamptz not null default now()
 );
+
+-- CREATE TABLE IF NOT EXISTS does not add columns to an existing table.
+-- Keep historical accepted invitations unbound rather than guessing an actor.
+alter table public.room_invites add column if not exists accepted_by uuid
+  references auth.users(id) on delete set null;
 
 create index if not exists room_invites_sender_created_idx
   on public.room_invites (invited_by, created_at desc);
@@ -348,7 +361,7 @@ end;
 $$;
 
 revoke all on function public.create_room_invite(text, text) from public;
-revoke all on function public.accept_room_invite(text) from public;
+revoke all on function public.accept_room_invite(text) from public, anon;
 grant execute on function public.create_room_invite(text, text) to authenticated;
 grant execute on function public.accept_room_invite(text) to authenticated;
 
@@ -458,3 +471,8 @@ revoke all on function public.check_room_append(text, uuid) from public, anon, a
 grant execute on function public.check_room_append(text, uuid) to service_role;
 
 notify pgrst, 'reload schema';
+
+commit;
+
+-- Database setup only: this is not hosted API/Auth/Realtime verification.
+select 'Syncroom database schema applied through 008' as result;
