@@ -19,3 +19,19 @@ export snapshots. Browser regressions capture actual downloads during held and
 failed saves and verify that exporting does not acknowledge or alter the shared
 state. Current-head CI results are recorded on the feature PR; the presence of
 a test is not evidence that it passed.
+
+
+## Find text without changing the document
+
+Use **Find in document**, or Ctrl/Cmd+F while the document or find controls have
+focus. Literal search supports Unicode and a Match case option; punctuation is
+never interpreted as a regular expression. Enter/Shift+Enter and next/previous
+buttons wrap through results while keeping the query input focused. Escape
+closes find and returns to the editor. The browser's normal Find shortcut is
+preserved outside the editor/find controls.
+
+Matches use source UTF-16 offsets so emoji and case-insensitive search do not
+shift selections. Peer updates refresh match counts and positions. Recomputing
+results never moves the caret while the user is typing in the editor. Search
+accepts up to 256 query characters and reports when only the first 10,000
+matches are available, allowing users to narrow a very broad query.

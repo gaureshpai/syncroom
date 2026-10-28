@@ -1,0 +1,170 @@
+import {
+  type RefObject,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { findDocumentMatches, nextDocumentMatch } from "./find-matches";
+
+export function DocumentSearch({
+  content,
+  editorRef,
+  disabled = false,
+}: {
+  content: string;
+  editorRef: RefObject<HTMLTextAreaElement | null>;
+  disabled?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [matchCase, setMatchCase] = useState(false);
+  const [active, setActive] = useState(0);
+  const root = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const panelId = useId();
+  const result = useMemo(
+    () =>
+      findDocumentMatches(content, open && !disabled ? query : "", matchCase),
+    [content, query, matchCase, open, disabled],
+  );
+  const count = result.matches.length;
+  const index = Math.min(active, Math.max(0, count - 1));
+
+  function selectMatch(position: number) {
+    const match = result.matches[position];
+    if (match) editorRef.current?.setSelectionRange(match.start, match.end);
+  }
+  function navigate(direction: 1 | -1) {
+    const next = nextDocumentMatch(index, count, direction);
+    setActive(next);
+    selectMatch(next);
+    // Enter must continue searching, never insert a newline in the document.
+    input.current?.focus({ preventScroll: true });
+  }
+  function close() {
+    setOpen(false);
+    editorRef.current?.focus({ preventScroll: true });
+  }
+
+  useEffect(() => {
+    if (open && !disabled) {
+      input.current?.focus();
+      input.current?.select();
+    }
+  }, [open, disabled]);
+
+  useEffect(() => {
+    // A peer update can change match offsets. Refresh the selection only while
+    // the search controls own focus; never move a collaborator's typing caret.
+    if (open && root.current?.contains(document.activeElement)) {
+      const match = result.matches[index];
+      if (match) editorRef.current?.setSelectionRange(match.start, match.end);
+    }
+  }, [result, index, open, editorRef]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (disabled || event.defaultPrevented || event.isComposing) return;
+      const target = event.target;
+      const inSearch = target instanceof Node && root.current?.contains(target);
+      if (target !== editorRef.current && !inSearch) return;
+      if (
+        event.key.toLowerCase() === "f" &&
+        (event.ctrlKey || event.metaKey) &&
+        !event.altKey &&
+        !event.shiftKey
+      ) {
+        event.preventDefault();
+        setOpen(true);
+        input.current?.focus();
+        input.current?.select();
+      } else if (event.key === "Escape" && open) {
+        event.preventDefault();
+        setOpen(false);
+        editorRef.current?.focus({ preventScroll: true });
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [disabled, editorRef, open]);
+
+  return (
+    <div className="document-search" ref={root}>
+      <button
+        type="button"
+        disabled={disabled}
+        aria-expanded={open && !disabled}
+        aria-controls={panelId}
+        onClick={() => {
+          setOpen(true);
+          input.current?.focus();
+          input.current?.select();
+        }}
+      >
+        Find in document
+      </button>
+      {open && !disabled && (
+        <search
+          className="document-search-panel"
+          id={panelId}
+          aria-label="Find in document"
+        >
+          <label>
+            Find text
+            <input
+              ref={input}
+              type="search"
+              value={query}
+              maxLength={256}
+              onChange={(event) => {
+                setQuery(event.target.value);
+                setActive(0);
+              }}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return;
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  navigate(event.shiftKey ? -1 : 1);
+                }
+              }}
+            />
+          </label>
+          <label className="document-search-case">
+            <input
+              type="checkbox"
+              checked={matchCase}
+              onChange={(event) => {
+                setMatchCase(event.target.checked);
+                setActive(0);
+              }}
+            />
+            Match case
+          </label>
+          <span role="status" aria-live="polite">
+            {!query
+              ? "Enter text to find"
+              : count
+                ? `${index + 1} of ${count}${result.truncated ? "+" : ""} matches`
+                : "No matches"}
+          </span>
+          <button type="button" disabled={!count} onClick={() => navigate(-1)}>
+            Previous match
+          </button>
+          <button type="button" disabled={!count} onClick={() => navigate(1)}>
+            Next match
+          </button>
+          <button type="button" onClick={close}>
+            Close find
+          </button>
+          {result.truncated && (
+            <p className="document-search-limit">
+              Only the first 10,000 matches are shown. Narrow your search.
+            </p>
+          )}
+        </search>
+      )}
+    </div>
+  );
+}

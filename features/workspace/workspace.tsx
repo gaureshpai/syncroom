@@ -11,6 +11,7 @@ import { displayName, formatTime, initials } from "../rooms/presentation";
 import { roomKey, useRoomSnapshot } from "../rooms/queries";
 import type { Snapshot } from "../rooms/types";
 import { downloadTextDocument } from "./document-export";
+import { DocumentSearch } from "./document-search";
 import { useCollaborativeRoom } from "./use-collaborative-room";
 
 export function Workspace({
@@ -480,6 +481,11 @@ export function Workspace({
                 </button>
                 <span className="zoom">CRDT room</span>
               </div>
+              <DocumentSearch
+                content={content}
+                editorRef={editorRef}
+                disabled={roomStatus !== "synced" || signingOut}
+              />
               <div className="paper-wrap">
                 <div className="paper-meta">
                   PRIVATE ROOM <span>•</span> YJS CRDT DOCUMENT
