@@ -47,6 +47,7 @@ test("literal search navigates Unicode offsets, wraps, respects case and never e
   await panel.getByRole("checkbox", { name: "Match case" }).check();
   await expect(panel.getByRole("status")).toHaveText("1 of 1 matches");
   await query.fill("[x]");
+  await expect(panel.locator("mark")).toHaveText("[x]");
   await expect(panel.getByRole("status")).toHaveText("1 of 1 matches");
   await query.fill(".*");
   await expect(panel.getByRole("status")).toHaveText("No matches");

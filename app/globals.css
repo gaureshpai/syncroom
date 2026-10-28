@@ -1257,3 +1257,13 @@ time {
   flex-basis: 100%;
   margin: 0;
 }
+
+.document-search-preview {
+  flex-basis: 100%;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: monospace;
+  max-height: 100px;
+  overflow: auto;
+}
