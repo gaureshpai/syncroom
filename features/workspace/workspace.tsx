@@ -10,6 +10,7 @@ import { errorMessage, RoomApi } from "../rooms/api";
 import { displayName, formatTime, initials } from "../rooms/presentation";
 import { roomKey, useRoomSnapshot } from "../rooms/queries";
 import type { Snapshot } from "../rooms/types";
+import { downloadTextDocument } from "./document-export";
 import { useCollaborativeRoom } from "./use-collaborative-room";
 
 export function Workspace({
@@ -31,6 +32,8 @@ export function Workspace({
     Partial<Record<"edit" | "rename" | "signout" | "leave", string>>
   >({});
   const [editorError, setEditorError] = useState("");
+  const [downloadStatus, setDownloadStatus] = useState("");
+  const [downloadError, setDownloadError] = useState("");
   const activityError = Object.values(activityErrors).filter(Boolean).join(" ");
   const renameOutstanding = useRef(0);
   const renameVersion = useRef(0);
@@ -83,6 +86,18 @@ export function Workspace({
     },
     [],
   );
+  function downloadText() {
+    setDownloadError("");
+    setDownloadStatus("");
+    try {
+      downloadTextDocument(titleRef.current, content);
+      setDownloadStatus(
+        "Download requested. Includes current local text; shared save status is unchanged.",
+      );
+    } catch (error) {
+      setDownloadError(`Download could not start: ${errorMessage(error)}`);
+    }
+  }
   async function refresh() {
     await queryClient.invalidateQueries({
       queryKey: roomKey(user.id, room.id),
@@ -456,6 +471,13 @@ export function Workspace({
                   <u>U</u>
                 </button>
                 <span className="toolbar-spacer" />
+                <button
+                  onClick={downloadText}
+                  disabled={signingOut || (!content && roomStatus !== "synced")}
+                  title="Download current text, including unsaved edits"
+                >
+                  Download text
+                </button>
                 <span className="zoom">CRDT room</span>
               </div>
               <div className="paper-wrap">
@@ -494,6 +516,8 @@ export function Workspace({
                   spellCheck
                 />
                 {editorError && <p role="alert">{editorError}</p>}
+                {downloadStatus && <p role="status">{downloadStatus}</p>}
+                {downloadError && <p role="alert">{downloadError}</p>}
               </div>
               <div className="document-footer">
                 <span>{wordCount} words</span>
