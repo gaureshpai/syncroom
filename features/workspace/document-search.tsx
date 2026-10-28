@@ -31,6 +31,13 @@ export function DocumentSearch({
   );
   const count = result.matches.length;
   const index = Math.min(active, Math.max(0, count - 1));
+  const selected = result.matches[index];
+  let previewStart = Math.max(0, (selected?.start ?? 0) - 40);
+  let previewEnd = Math.min(content.length, (selected?.end ?? 0) + 40);
+  // Context boundaries must not split a Unicode surrogate pair.
+  if (previewStart > 0 && /[\uDC00-\uDFFF]/.test(content[previewStart] ?? ""))
+    previewStart--;
+  if (/[\uD800-\uDBFF]/.test(content[previewEnd - 1] ?? "")) previewEnd++;
 
   function selectMatch(position: number) {
     const match = result.matches[position];
@@ -158,6 +165,15 @@ export function DocumentSearch({
           <button type="button" onClick={close}>
             Close find
           </button>
+          {selected && (
+            <p className="document-search-preview">
+              {previewStart > 0 ? "…" : ""}
+              {content.slice(previewStart, selected.start)}
+              <mark>{content.slice(selected.start, selected.end)}</mark>
+              {content.slice(selected.end, previewEnd)}
+              {previewEnd < content.length ? "…" : ""}
+            </p>
+          )}
           {result.truncated && (
             <p className="document-search-limit">
               Only the first 10,000 matches are shown. Narrow your search.
