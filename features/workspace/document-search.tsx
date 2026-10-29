@@ -20,6 +20,11 @@ function revealMatch(editor: HTMLTextAreaElement, start: number, end: number) {
     "text-indent",
     "tab-size",
     "padding",
+    "text-wrap",
+    "word-break",
+    "word-spacing",
+    "direction",
+    "text-transform",
   ]) {
     mirror.style.setProperty(property, style.getPropertyValue(property));
   }
@@ -37,7 +42,7 @@ function revealMatch(editor: HTMLTextAreaElement, start: number, end: number) {
   mirror.textContent = editor.value.slice(0, start);
   const marker = document.createElement("span");
   marker.textContent = editor.value.slice(start, end) || "\u200b";
-  mirror.append(marker);
+  mirror.append(marker, document.createTextNode(editor.value.slice(end)));
   document.body.append(mirror);
   try {
     const first = marker.getClientRects()[0];
