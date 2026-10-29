@@ -181,6 +181,15 @@ test("off-screen matches scroll the editor while preserving query focus and mobi
       editor.evaluate((element: HTMLTextAreaElement) => element.scrollTop),
     )
     .toBeGreaterThan(0);
+  // The last match follows 101 explicit lines, so its first pixel must be
+  // inside the editor's scrolled viewport (not merely scrollTop > 0).
+  const viewport = await editor.evaluate((element: HTMLTextAreaElement) => ({
+    top: element.scrollTop,
+    height: element.clientHeight,
+    line: Number.parseFloat(getComputedStyle(element).lineHeight),
+  }));
+  expect(viewport.top).toBeLessThan(106 * viewport.line);
+  expect(viewport.top + viewport.height).toBeGreaterThan(106 * viewport.line);
   const preview = panel.locator(".document-search-preview");
   await expect(preview.locator("mark")).toHaveText("needle");
   const bounds = await preview.locator("mark").boundingBox();
