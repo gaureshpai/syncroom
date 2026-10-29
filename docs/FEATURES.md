@@ -35,3 +35,16 @@ shift selections. Peer updates refresh match counts and positions. Recomputing
 results never moves the caret while the user is typing in the editor. Search
 accepts up to 256 query characters and reports when only the first 10,000
 matches are available, allowing users to narrow a very broad query.
+
+
+## Use workspace dialogs with the keyboard
+
+The learning and sharing dialogs now focus their first visible enabled control,
+keep Tab/Shift+Tab inside the active dialog, close on Escape and return focus to
+the actual opener. Composing-keyboard Escape is ignored. Focus is not reset when
+an invitation form rerenders, and hidden/disabled controls are skipped. The
+shared component also manages stacked dialogs when an asynchronous invitation
+failure opens Share above an already-open learning dialog. Background scrolling
+is locked until the last dialog closes, then its prior inline value is restored.
+Long sharing panels scroll within the viewport rather than trapping offscreen
+controls. No dialog change alters invitation persistence or unload guards.

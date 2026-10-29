@@ -3,6 +3,7 @@ import type { User } from "@supabase/supabase-js";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Badge, Button, Icon, Input, Label } from "../../components/ui";
+import { Dialog } from "../../components/ui/dialog";
 import { getSupabaseBrowserClient } from "../../lib/supabase";
 import { replaceRoomText, replaceRoomTitle } from "../../lib/yjs-room";
 import { deliverInvites, inviteEmails } from "../invites/client";
@@ -638,12 +639,7 @@ export function Workspace({
         </button>
       </footer>
       {showLearn && (
-        <div
-          className="modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="learn-title"
-        >
+        <Dialog labelledBy="learn-title" onClose={() => setShowLearn(false)}>
           <div className="learn-modal">
             <button
               className="modal-close"
@@ -707,15 +703,10 @@ export function Workspace({
               Back to document
             </button>
           </div>
-        </div>
+        </Dialog>
       )}
       {showShare && (
-        <div
-          className="modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="share-title"
-        >
+        <Dialog labelledBy="share-title" onClose={() => setShowShare(false)}>
           <div className="login-modal">
             <button
               className="modal-close"
@@ -788,7 +779,7 @@ export function Workspace({
               </Button>
             )}
           </div>
-        </div>
+        </Dialog>
       )}
     </main>
   );

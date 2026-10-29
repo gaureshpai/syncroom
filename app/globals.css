@@ -759,6 +759,8 @@ time {
 }
 .login-modal {
   width: min(100%, 390px);
+  max-height: calc(100dvh - 48px);
+  overflow: auto;
   background: #fff;
   border-radius: 12px;
   padding: 32px;
