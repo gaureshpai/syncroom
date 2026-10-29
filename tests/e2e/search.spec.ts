@@ -152,3 +152,48 @@ test("mobile find controls fit the viewport and leave shortcuts outside the edit
   expect(bounds.x).toBeGreaterThanOrEqual(0);
   expect(bounds.x + bounds.width).toBeLessThanOrEqual(375);
 });
+
+test("off-screen matches scroll the editor while preserving query focus and mobile wrapping", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const db = backend();
+  await db.attach(page);
+  await signIn(page);
+  await createRoom(page);
+  const editor = page.getByLabel("Document content");
+  const text = "needle\n" + "line\n".repeat(100) + "W".repeat(100) + "needle";
+  await editor.fill(text);
+  await editor.evaluate((element: HTMLTextAreaElement) => {
+    element.scrollTop = 0;
+  });
+  await page
+    .getByRole("button", { name: "Find in document", exact: true })
+    .click();
+  const panel = page.getByRole("search", { name: "Find in document" });
+  const query = panel.getByRole("searchbox", { name: "Find text" });
+  await query.fill("needle");
+  await query.press("Enter");
+  await expect(panel.getByRole("status")).toHaveText("2 of 2 matches");
+  await expect(query).toBeFocused();
+  await expect
+    .poll(() =>
+      editor.evaluate((element: HTMLTextAreaElement) => element.scrollTop),
+    )
+    .toBeGreaterThan(0);
+  const preview = panel.locator(".document-search-preview");
+  await expect(preview.locator("mark")).toHaveText("needle");
+  const bounds = await preview.locator("mark").boundingBox();
+  expect(bounds).not.toBeNull();
+  if (!bounds) throw new Error("Match preview is not rendered");
+  expect(bounds.x).toBeGreaterThanOrEqual(0);
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(375);
+  await query.press("Enter");
+  await expect
+    .poll(() =>
+      editor.evaluate((element: HTMLTextAreaElement) => element.scrollTop),
+    )
+    .toBe(0);
+  await expect(query).toBeFocused();
+  await expect(editor).toHaveValue(text);
+});

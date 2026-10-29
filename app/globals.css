@@ -1259,6 +1259,8 @@ time {
 }
 
 .document-search-preview {
+  min-width: 0;
+  max-width: 100%;
   flex-basis: 100%;
   margin: 0;
   white-space: pre-wrap;

@@ -8,6 +8,52 @@ import {
 } from "react";
 import { findDocumentMatches, nextDocumentMatch } from "./find-matches";
 
+// Measure wrapped text without focusing the editor or changing the query caret.
+function revealMatch(editor: HTMLTextAreaElement, start: number, end: number) {
+  editor.setSelectionRange(start, end);
+  const style = getComputedStyle(editor);
+  const mirror = document.createElement("div");
+  for (const property of [
+    "font",
+    "letter-spacing",
+    "line-height",
+    "text-indent",
+    "tab-size",
+    "padding",
+  ]) {
+    mirror.style.setProperty(property, style.getPropertyValue(property));
+  }
+  Object.assign(mirror.style, {
+    position: "fixed",
+    visibility: "hidden",
+    pointerEvents: "none",
+    width: `${editor.clientWidth}px`,
+    boxSizing: "border-box",
+    whiteSpace: "pre-wrap",
+    overflowWrap: "break-word",
+    left: "0",
+    top: "0",
+  });
+  mirror.textContent = editor.value.slice(0, start);
+  const marker = document.createElement("span");
+  marker.textContent = editor.value.slice(start, end) || "\u200b";
+  mirror.append(marker);
+  document.body.append(mirror);
+  try {
+    const first = marker.getClientRects()[0];
+    if (!first) return;
+    const top = first.top - mirror.getBoundingClientRect().top;
+    const bottom = top + first.height;
+    if (
+      top < editor.scrollTop ||
+      bottom > editor.scrollTop + editor.clientHeight
+    )
+      editor.scrollTop = Math.max(0, top - editor.clientHeight / 2);
+  } finally {
+    mirror.remove();
+  }
+}
+
 export function DocumentSearch({
   content,
   editorRef,
@@ -41,7 +87,8 @@ export function DocumentSearch({
 
   function selectMatch(position: number) {
     const match = result.matches[position];
-    if (match) editorRef.current?.setSelectionRange(match.start, match.end);
+    if (match && editorRef.current)
+      revealMatch(editorRef.current, match.start, match.end);
   }
   function navigate(direction: 1 | -1) {
     const next = nextDocumentMatch(index, count, direction);
@@ -67,7 +114,8 @@ export function DocumentSearch({
     // the search controls own focus; never move a collaborator's typing caret.
     if (open && root.current?.contains(document.activeElement)) {
       const match = result.matches[index];
-      if (match) editorRef.current?.setSelectionRange(match.start, match.end);
+      if (match && editorRef.current)
+        revealMatch(editorRef.current, match.start, match.end);
     }
   }, [result, index, open, editorRef]);
 
