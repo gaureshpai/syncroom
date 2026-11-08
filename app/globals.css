@@ -759,6 +759,8 @@ time {
 }
 .login-modal {
   width: min(100%, 390px);
+  max-height: calc(100dvh - 48px);
+  overflow: auto;
   background: #fff;
   border-radius: 12px;
   padding: 32px;
@@ -1205,4 +1207,67 @@ time {
   .credentials-card {
     padding: 24px;
   }
+}
+
+.document-search {
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+.document-search button {
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: white;
+  color: #36444f;
+  font: inherit;
+  font-size: 12px;
+}
+.document-search button:disabled {
+  opacity: 0.5;
+}
+.document-search-panel {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 10px;
+  font-size: 12px;
+}
+.document-search-panel label:first-child {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.document-search-panel input[type="search"] {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  padding: 7px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.document-search-case {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.document-search-limit {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.document-search-preview {
+  min-width: 0;
+  max-width: 100%;
+  flex-basis: 100%;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: monospace;
+  max-height: 100px;
+  overflow: auto;
 }
