@@ -1,0 +1,113 @@
+# Syncroom integrated verification
+
+The review branch keeps the deployed root app separate. The root smoke script passed 20 checks. Root Biome lint and format passed on the LF Git archive (87 and 85 files). A raw Windows checkout had line-ending differences. No bulk format was applied. Five dependency-free legacy suites passed 19 tests on health, text exports, retired endpoints, search and room presentation. The full parent install, build, integration suites and remote workflow remain unverified. To repeat this subset from the repository root on Node 24 with the candidate dependencies installed, run
+
+```powershell
+node scripts/smoke-test.mjs
+node editor-v2/node_modules/typescript/bin/tsc --ignoreConfig --module nodenext --target es2023 --types node --typeRoots editor-v2/node_modules/@types --skipLibCheck --outDir output/root-tests tests/health.test.ts tests/document-export.test.ts tests/retired-room-api.test.ts tests/find-matches.test.ts tests/presentation.test.ts
+node --test output/root-tests/tests/*.test.js
+```
+
+This run used synthetic users and disposable databases. The original LAN process stayed separate. The Windows production build ran from the relocated editor-v2 worktree with installed locked dependencies, no production environment file and a separate .next directory. No hosted deployment or migration ran.
+
+## Reproduce
+
+Use Node 24, pnpm 11, the project lockfile and already-installed Playwright engines. The run used Node 24.11.1, Playwright 1.66.1, Quint 0.35.0 and Docker Desktop's Linux engine 29.5.3. For a new machine obtain approval for any required downloads first. Use an isolated checkout with no real secrets or database files. Never rebuild a directory serving a running instance. Run each command from editor-v2 and check its exit code.
+
+```powershell
+$env:NEXT_TELEMETRY_DISABLED='1'
+$env:pnpm_config_verify_deps_before_run='false'
+$env:pnpm_config_offline='true'
+pnpm check
+pnpm lint
+pnpm format:check
+pnpm test
+pnpm build
+pnpm test:model
+pnpm test:e2e
+pnpm test:devices
+pnpm test:desktop
+pnpm test:restore
+pnpm test:load
+docker image inspect postgres:16 --format "{{.Id}}"
+docker image inspect syncroom-test-deps:node24 --format "{{.Id}}"
+pnpm test:migration
+pnpm test:hosted
+pnpm test:docker
+```
+
+The installed desktop suite requires Windows, interactive desktop access and installed Chrome, Edge and Brave. The browser tests use Playwright from the project. The nine E2E cases run with one Chromium worker, zero retries, 90 seconds per case and 15 seconds per assertion. The server uses loopback. Leave SYNCROOM_TEST_URL unset when running manually. Test artifacts can contain synthetic account information.
+
+Docker requires local images. The one-time dependency image recipe is `docker build --no-cache -f Dockerfile.dependencies -t syncroom-test-deps:node24 .`. It requires approved official Node and pnpm downloads and package registry access. The final runner uses --no-cache for the app build, checks dependency declarations, lockfile and workspace against the prebuilt local Linux dependency layer, and disables networking. It does not reinstall dependencies. Rebuild the dependency layer on lockfile changes. Dockerfile.test receives allowlisted source, runs check, test and build, then runs as node with an anonymous data volume and no network. A temporary host loopback relay via docker exec drives the browser. PostgreSQL fixtures use postgres:16 with pull disabled, no network, no published ports or bind mounts, and isolated trust authentication. Browser and mock gateway processes run on host loopback. This is not a full Supabase stack.
+
+## Results
+
+| Check | Result |
+| --- | --- |
+| TypeScript, strict lint, format and Next production build | Passed. Zero lint warnings. Generated Next declarations and Playwright result files are excluded from formatting. |
+| pnpm test | 14 passed. Seven SQLite and route cases, one mocked Auth and PKCE suite with multiple assertions, six legacy content tests. |
+| pnpm test:e2e | 9 of 9 passed. Public information pages, retired API rejection and draft comparison, damaged-slot retention after role restoration, login and reload, room isolation and deletion, concurrent offline edits in both reconnect orders, invitations and viewer boundaries, account-specific offline recovery. |
+| pnpm test:docker | 9 of 9 passed in the isolated Linux app. SQLite integrity, foreign keys, restart, fresh login and exact Yjs text verified. The temporary app container, volume and test image were removed. |
+| pnpm test:devices | Passed with Chromium 161.0.8219.4, WebKit 27.2 and Firefox 162.0.1. WebKit used a mobile viewport. No physical devices were tested. |
+| pnpm test:hosted | Passed. Real PostgreSQL, Yjs, two independent Next processes and a restarted process. Local substitutes for GoTrue, Storage and the PostgREST transport. Chromium 161.0.8219.4 exercised the hosted UI using synthetic sessions. |
+| pnpm test:migration | Both snapshot and append fixtures passed. Stale inventory, interrupted transaction, retry, unchanged Auth and source history, title and text equivalence, role mapping, stale writers, offline replay and guarded rollback. |
+| pnpm test:restore | Passed. Verified independent writes, role and comment recovery, restart, abrupt exit, WAL replay, integrity, foreign keys and unchanged backup hash. |
+| pnpm test:load | 16 local HTTP clients in one SQLite room, 4,144 edits in 120.23 seconds, 34.47 writes/s. End-to-end sync latency p50 221 ms, p95 478 ms, p99 653 ms, max 874 ms. Clients converged. History replay and integrity passed. |
+| pnpm test:model | The deterministic lost-response trace and all six positive properties passed with 1,000 maximum samples and 30 maximum steps per model. Exit 0. |
+
+The synthetic [video](Syncroom-demo.webm) recorded the relocated build. Playback verified 39.88 seconds, 1440 × 900 and 997 frames. Credentials and invite redemption precede recording. The video covers the local editor and reconnect workflow only.
+
+The load test aims for one edit per client every 450 ms and checks every token after the run. It shared the workstation with other checks. These measurements are not a hosted benchmark or capacity guarantee.
+
+## Desktop runs
+
+The relocated headed run passed on loopback port 49155 with all three start and end zoom and visual scale readings equal to 1. The mixed-engine run passed on port 59155. Three independent headed processes used temporary profiles and native viewports. Chrome 159.0.8154.113 was owner, Edge 159.0.4402.72 editor, and Brave 1.101.67 viewer. Brave's Windows product version was 159.1.101.67 and its Chromium engine reported 159.0.8154.113. All three products use Chromium.
+
+The first integrated headed run passed on port 60080. A delayed Ctrl++ may have affected it, so it is inconclusive for default zoom. The fresh repeat passed on port 58770. It used new processes and temporary profiles, reset zoom with Ctrl+0 on a blank page, and checked Chromium layout metrics. All three browsers reported page zoom 1 and visual scale 1 at the beginning and end. These readings are independent of the application zoom control. There was no manual test step.
+
+Both workflows cover three signups, room creation, editor and viewer invitations, print layout and restoration of app zoom, rich text, cursors, comments, concurrent edits, presence expiry, a lost response, offline page exit, recovery, reload, simultaneous offline edits in both reconnect orders, downgrade with unsent edits and removal.
+
+## Hosted checks and limits
+
+The route rejects missing publishable configuration at readiness and rejects a public bucket. A mismatched site and cross-origin request cannot start sign-in. Unconfirmed identities cannot use a session or redeem a link. A different verified user cannot consume the intended recipient's token. The owner and editor are forced to read the same version, one commit conflicts, and both edits survive the retry. The test kills a process after commit before response, reopens through a new process and verifies a duplicate submission leaves the replay log unchanged. SQL explicitly flags duplicate versions. Upload and download preserve binary bytes. A viewer can read but cannot upload, and removal blocks further downloads. The browser shares by recipient and waits for a 12.5-second delayed commit and a fresh reload.
+
+The relocated build before the recovery fix returned Saved after restoring edit access and failed one of seven tests. A subsequent Docker run passed seven of eight, exiting 1 because both the recovery warning and Next's route announcer matched the alert locator. The wrapper's strictEqual reflected the worker failure. Filtering to the actual warning exposed the later assertions. In the first expanded nine-case host and Docker runs the comparison test timed out on a wrapping label. The accessibility snapshot contained the expected text. Targeting the named textbox fixed it. The two focused cases then passed 2/2. The next complete host and container runs passed all nine cases, including the compare and recovery tests. The container restart verified a fresh login and the persisted Yjs document.
+
+The initial E2E selector also matched Next's hidden announcer. Scoping it to the error message fixed that test. An exact whole-element text selector timed out in the first hosted browser test. The repeat verifies the text in each labeled document body and after reload. The migration rehearsal initially tried to create the map in pg_catalog. Qualifying the private schema fixed it. Model syntax errors during development were corrected. The final legacy snapshot counterexample is intentional and separate from those failures.
+
+## Expected nonzero result
+
+```powershell
+.\node_modules\.bin\quint.cmd run scripts/ack_compare.qnt --backend=typescript --invariant=legacyInvariant --max-samples=1000 --max-steps=30 --seed=0x1a4f5fe53e89c9 --verbosity=2
+$LASTEXITCODE
+```
+
+Expected and observed **exit 1**, with a violation of legacyInvariant. An acknowledged edit disappears under snapshot replacement. The union model retains both edits. See [model details](MODELS.md). A different error is not a passing result.
+
+No real Google consent, confirmation email, hosted API, live Storage policy, provider failover, production backup or live migration was tested. See [hosted approvals](HOSTED.md) and [cutover rehearsal](MIGRATION.md).
+
+## Five reviews of the relocated branch
+
+| Review | Finding and response |
+| --- | --- |
+| Security and Auth | Failed password attempts now throttle in PostgreSQL before acquiring the room writer lock. A password login cancels stale PKCE cookies. Failed remote revocation still closes the local session with a warning. A successful standalone invite redemption spends the link even for an existing editor. |
+| Code quality | A corrupt browser slot stopped replay of later records but could be deleted on acknowledgement. Only successfully applied slots now join the acknowledgement batch. Damaged slots remain visible. Restored editor permissions trigger recovery without a reload. |
+| Durability and migration | Checked outbox ordering, CAS, rollback, retry and controlled process death. Browser eviction, power failure and missing old devices remain unverified. Added an HTTP test across conversion, role checks and a post-restart write. |
+| Tests, CI and Docker | Added an editor-v2 workflow, raised the Node minimum for registerHooks, check the dependency image against the lockfile and workspace hashes, separate Docker output, and fail hosted browser checks on page exceptions. CI itself has not run remotely. |
+| Release and documentation | Separated root and candidate environment names, health semantics, preview risks and domain gates. The cutover checklist now requires device and origin reconciliation before redirecting. |
+
+## Independent review and follow-up
+
+The server and editor agents used GPT-6.3 Astra for database, route, sign-in, conversion and test work. GPT-6 Luna reviewed the legacy behavior and drafted comparison models. The parent integrated the code, revised the models and ran the combined checks. The editor review led to required configuration validation in health, canonical-site rejection before sign-in, a shared server sync deadline and a longer client deadline, and explicit duplicate acknowledgments. Polling cost remains a deployment concern.
+
+An additional headless run passed four of five tests. In the second offline round the trace showed that the three pages agreed on the wrong insertion point for the test setup. The new suffix was at the beginning after reload. The test now navigates with Control+End and verifies that no document text remains after the caret before typing. It retains the original convergence and formatting assertions. To stress this scenario separately, run
+
+```powershell
+.\node_modules\.bin\playwright.cmd test --config=playwright.config.mjs --grep "simultaneous offline" --repeat-each=3
+```
+
+After that fix the full host suite passed 5/5, the targeted repetition passed 3/3, and Docker passed 5/5 plus restart. The mixed-engine run and a second fresh headed run on port 63856 passed as well. Chrome, Edge and Brave again reported page zoom 1 and visual scale 1 at start and finish. These historical results predate relocation.
+
+## Tooling and sources
+
+The requested [poteto-mode](https://github.com/cursor/plugins/tree/559923e0c8236ab1ca43d0ccf56a634248053548/pstack/skills/poteto-mode) Markdown installation contains 25 files verified against Git blob hashes. Build the Lever led to the reusable migration rehearsal. Make Operations Idempotent led to retry and duplicate checks. Prove It Works led to verification of persisted text after process and container restarts. The [bro](https://github.com/cursor/plugins/tree/main/pstack/skills/bro) instructions were read and applied to simplify explanations and the approval steps. Cursor-specific agent types, commands and executable helpers were not installed or used. Both skills are now listed by Codex.

@@ -8,7 +8,8 @@
       "!**/output",
       "!**/playwright-report",
       "!**/test-results",
-      "!**/sync-server/data"
+      "!**/sync-server/data",
+      "!!editor-v2"
     ]
   },
   "formatter": {

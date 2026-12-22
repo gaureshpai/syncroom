@@ -1,5 +1,7 @@
 # Syncroom
 
+[Review the separate editor candidate](editor-v2/README.md). The root application and deployment still use the existing workspace and room APIs. The candidate has independent setup and tests.
+
 Free open source collaborative document rooms by [Gauresh Pai](https://github.com/gaureshpai).
 
 Repository: [github.com/gaureshpai/syncroom](https://github.com/gaureshpai/syncroom)

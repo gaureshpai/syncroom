@@ -1,0 +1,42 @@
+# Write and review together
+
+The [40-second walkthrough](Syncroom-demo.webm) shows the candidate running locally. Asha and Mira are synthetic accounts. The recording starts after sign-in. It uses two browser sessions, SQLite, and a simulated network outage. The captions and pointer highlight are part of the recording. It does not show a live Google login or the deployed site.
+
+## Try the walkthrough
+
+1. Start the [local editor](../README.md#run-locally). Open its URL in two separate browser profiles. Create an account in each profile using unique test names and passwords. Two tabs in one profile share sign-in cookies.
+2. In the first profile choose **New document**. Enter a title. Leave the room password empty for invitation-only access. Type a line and choose a heading in **Paragraph style**. Add a bulleted list and wait for **Saved**.
+3. Select **Share**, choose **Editor**, then **Create invite link**. In hosted mode enter the second account's confirmed email. Copy the link into the second profile. Send it privately. The app does not send an invitation email. Standalone links are bearer links. Anyone holding one could use it first.
+4. In the second profile add another list item. Confirm it appears in the first. Select text, add a comment and choose **Comment**. The second writer can respond. Resolve the comment once the review is complete.
+5. With the document already open, take only the first browser offline using its developer tools. Add an item. Look for the offline status. The second browser will not see it until the first reconnects. Restore networking, wait for **Saved**, and reload both. Check the same three items appear.
+6. In **Share**, the owner can change a member to **Viewer** or **Remove** access. A viewer can read and copy. Removing access blocks future server requests. It cannot recall an existing copy.
+
+## What the status means
+
+| Status | What to do |
+| --- | --- |
+| Saved | The server acknowledged this browser's changes. A second client may still be waiting for the next poll. |
+| Saving or reconnecting | Leave the tab open. Check the connection and the other editor's status. |
+| Offline · changes on this device | The browser queued changes for this account and room. Return using the same profile and origin. Do not clear site data. |
+| Keep tab open | Browser storage could not retain everything. Copy the text now. |
+| Not saved | The host rejected the size. Preserve a local copy before closing. Reopen on a compatible host or recover the queued changes with the operator. |
+
+Use **Download** for an HTML or plain text copy. Use **Print** to print or save as PDF. These exports omit membership, live history and attachments. In hosted mode **File** lists room attachments. Uploads require edit access. Verify a download before relying on it.
+
+## Bring over an unsaved legacy draft
+
+1. On the old website keep the affected tab open. Use **Download text** in its toolbar before signing out, reloading or switching domains. Save the exact title separately. Keep a protected copy even if the site says it saved.
+2. Once the operator has confirmed the room mapping, sign in with the same identity and open the mapped document. An old invitation cannot grant access here. Ask the owner for a new link if required.
+3. Choose **Compare draft** and select the original UTF-8 text file up to 8 MB. The comparison stays in this browser and makes no automatic changes. Check blank lines, title and formatting. If the texts differ, copy only the intended edits, close the comparison and paste into a review copy with permission. Keep the originals until an authorized editor confirms the merged result from another session.
+
+The dashboard flags pending document records for this account and backend in this browser. A missing document may require restored access. **Check local edits** means at least one record needs attention. Preserve the profile and ask the operator to recover it. No banner can rule out edits in other browsers, memory-only tabs or old origins.
+
+## Sign-in and recovery
+
+The standalone server never sends email. Hosted email confirmation and Google sign-in require configured providers and a canonical app URL. Use the same browser for the sign-in request and callback. If a link opens under a different account, sign out and reopen the original link with the intended account. A failed recipient match does not spend the invitation.
+
+A room that disappears after a backend switch can still exist in the other store. Stop before creating a replacement or deleting browser storage. Check the server address and account with the operator. See [backup and restore](../OPERATIONS.md) and [legacy recovery](MIGRATION.md#cutover-fence-and-recovery).
+
+## Record another demonstration
+
+With the production build, project Chromium and Playwright FFmpeg already installed, run `node scripts/demo.mjs Syncroom-preview.webm` from the candidate directory. Use a new filename. The runner creates temporary users, keeps credentials outside the recorded viewport, blocks external browser requests and verifies video playback. It never signs in to production.

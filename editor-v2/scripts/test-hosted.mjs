@@ -1,0 +1,537 @@
+// Run after a production build in the isolated test checkout. No live Supabase.
+import assert from "node:assert/strict";
+import { fork } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:http";
+const Y = process.send ? null : await import("yjs");
+import {
+  editor,
+  other,
+  owner,
+  rpcQuery,
+  sql,
+  withDatabase,
+} from "./postgres-fixture.mjs";
+
+const here = new URL(import.meta.url);
+const loopback = "127.0.0.1";
+async function listen(server) {
+  server.listen(0, loopback);
+  await once(server, "listening");
+  return "http://" + loopback + ":" + server.address().port;
+}
+
+async function serveNext() {
+  process.once("disconnect", () => process.exit(1));
+  let handle;
+  const server = createServer((req, res) => handle(req, res));
+  const site = await listen(server);
+  process.env.SYNCROOM_SITE_URL = process.env.TEST_CANONICAL_SITE || site;
+  const { default: next } = await import("next");
+  const app = next({
+    dev: false,
+    hostname: loopback,
+    port: server.address().port,
+  });
+  await app.prepare();
+  handle = app.getRequestHandler();
+  process.send(site);
+}
+
+const key = "sb_secret_" + randomUUID();
+const publishable = "sb_publishable_" + randomUUID();
+const users = new Map([
+  [owner, "owner"],
+  [editor, "editor"],
+  [other, "other"],
+]);
+const tokens = new Map(Array.from(users.keys(), (id) => [id, randomUUID()]));
+const workers = new Set();
+
+async function start(api, overrides = {}) {
+  const worker = fork(here, ["serve"], {
+    windowsHide: true,
+    env: {
+      ...process.env,
+      NODE_ENV: "production",
+      NEXT_TELEMETRY_DISABLED: "1",
+      SYNCROOM_BACKEND: "supabase",
+      SUPABASE_URL: api,
+      SUPABASE_PUBLISHABLE_KEY: publishable,
+      SYNCROOM_SUPABASE_SECRET_KEY: key,
+      ...overrides,
+    },
+  });
+  workers.add(worker);
+  worker.once("exit", () => workers.delete(worker));
+  const site = await new Promise((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(Error("Next startup timed out")),
+      45000,
+    );
+    worker.once("message", (site) => {
+      clearTimeout(timer);
+      resolve(site);
+    });
+    worker.once("exit", (code) => {
+      clearTimeout(timer);
+      reject(Error("Next exited: " + code));
+    });
+    worker.once("error", reject);
+  });
+  async function request(actor, action, fields = {}, status = 200) {
+    const response = await fetch(site + "/api/local", {
+      method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(30000),
+      headers: {
+        "content-type": "application/json",
+        origin: site,
+        cookie: "syncroom-access=" + tokens.get(actor),
+      },
+      body: JSON.stringify({ action, ...fields }),
+    });
+    const body = await response.json();
+    assert.equal(response.status, status, action);
+    return body;
+  }
+  async function health(expected) {
+    const res = await fetch(site + "/api/health", {
+      redirect: "error",
+      signal: AbortSignal.timeout(30000),
+    });
+    assert.equal(res.status, expected);
+    const body = await res.json();
+    assert.equal(body.status, expected === 200 ? "ok" : "unavailable");
+    if (expected === 200) assert.equal(body.persistence, "supabase");
+  }
+  async function files(actor, query, data, status = 200) {
+    const res = await fetch(site + "/api/files?" + new URLSearchParams(query), {
+      method: data ? "POST" : "GET",
+      body: data,
+      redirect: "error",
+      signal: AbortSignal.timeout(30000),
+      headers: { origin: site, cookie: "syncroom-access=" + tokens.get(actor) },
+    });
+    assert.equal(res.status, status, "files");
+    return res;
+  }
+  return { worker, request, files, health, site };
+}
+
+async function stop(worker) {
+  if (!workers.has(worker)) return;
+  const closed = once(worker, "exit");
+  worker.kill("SIGKILL");
+  await closed;
+}
+
+function gateway() {
+  const pending = new Set();
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const objects = new Map();
+  const stats = {
+    publicBucket: false,
+    unverified: null,
+    storageCalls: 0,
+    conflicts: 0,
+    commits: 0,
+    crash: null,
+    crashed: false,
+  };
+  const server = createServer(async (req, res) => {
+    function reply(status, body) {
+      res.writeHead(status, { "content-type": "application/json" });
+      res.end(JSON.stringify(body));
+    }
+    try {
+      const path = new URL(req.url, "http://127.0.0.1").pathname;
+      if (path === "/auth/v1/user") {
+        assert.ok(
+          req.headers.apikey === publishable,
+          "Expected publishable key",
+        );
+        const id = Array.from(tokens.keys()).find(
+          (id) => req.headers.authorization === "Bearer " + tokens.get(id),
+        );
+        if (!id) return reply(401, {});
+        return reply(200, {
+          id,
+          email: users.get(id) + "@example.org",
+          email_confirmed_at:
+            id === stats.unverified ? null : "2026-01-02T00:00:00Z",
+        });
+      }
+      assert.ok(req.headers.apikey === key, "Expected server key");
+      if (path === "/storage/v1/bucket/syncroom-v2-files")
+        return reply(200, {
+          id: "syncroom-v2-files",
+          public: stats.publicBucket,
+        });
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const root = "/storage/v1/object/";
+      if (path.startsWith(root)) {
+        stats.storageCalls++;
+        const bucket = "syncroom-v2-files/";
+        if (path === root + "list/syncroom-v2-files" && req.method === "POST") {
+          const { prefix } = JSON.parse(Buffer.concat(chunks));
+          assert.match(prefix, /^[a-f0-9]{12}\/$/);
+          const names = Array.from(objects.keys())
+            .filter((k) => k.startsWith(prefix))
+            .map((k) => ({ name: k.slice(prefix.length) }));
+          return reply(200, names);
+        }
+        if (req.method === "POST" && path.startsWith(root + bucket)) {
+          const name = path.slice((root + bucket).length);
+          assert.equal(req.headers["x-upsert"], "false");
+          assert.match(name, /^[a-f0-9]{12}\/[a-f0-9-]{36}-[\w.-]+$/);
+          if (objects.has(name)) return reply(409, {});
+          objects.set(name, Buffer.concat(chunks));
+          return reply(200, { Key: bucket + name });
+        }
+        const download = root + "authenticated/" + bucket;
+        if (req.method === "GET" && path.startsWith(download)) {
+          const file = objects.get(path.slice(download.length));
+          if (!file) return reply(404, {});
+          res.writeHead(200, { "content-type": "application/octet-stream" });
+          return res.end(file);
+        }
+        return reply(404, {});
+      }
+      assert.equal(path, "/rest/v1/rpc/syncroom_v2");
+      assert.equal(req.method, "POST");
+      const { p_actor: actor, p_input: input } = JSON.parse(
+        Buffer.concat(chunks),
+      );
+      // Block the first commit until both processes have read the initial state.
+      if (input.action === "commit" && stats.slow) {
+        stats.slow = false;
+        await new Promise((resolve) => setTimeout(resolve, 12500));
+      }
+      if (input.action === "commit" && input.version === 0) {
+        pending.add(actor);
+        if (pending.size === 2) release();
+        await gate;
+      }
+      const result = JSON.parse(
+        await sql(
+          "set role service_role;select " + rpcQuery(actor, input) + ";",
+        ),
+      );
+      if (result.status === 409) stats.conflicts++;
+      if (input.action === "commit" && !result.error) {
+        stats.commits++;
+        if (stats.crash) {
+          const worker = stats.crash;
+          stats.crash = null;
+          stats.crashed = true;
+          await stop(worker);
+          return res.destroy();
+        }
+      }
+      reply(200, result);
+    } catch {
+      console.error("Local gateway request failed");
+      reply(500, { error: "Fixture failure" });
+    }
+  });
+  return { server, stats, release };
+}
+
+const encode = (data) => Buffer.from(data).toString("base64");
+function merge(doc, response) {
+  Y.applyUpdate(doc, Buffer.from(response.update, "base64"));
+  return doc;
+}
+function batch(doc, value) {
+  const before = Y.encodeStateVector(doc);
+  const run = new Y.XmlText();
+  doc.getXmlFragment("content").get(0).insert(0, [run]);
+  run.insert(0, value);
+  return {
+    update: encode(Y.encodeStateAsUpdate(doc, before)),
+    vector: encode(Y.encodeStateVector(doc)),
+  };
+}
+async function verifyFiles(first, second, stats, roomId) {
+  const invitation = await first.request(owner, "invite", {
+    roomId,
+    email: "other@example.org",
+    role: "viewer",
+  });
+  const accepted = await second.request(other, "join", {
+    token: invitation.token,
+  });
+  assert.equal(accepted.room.role, "viewer");
+  const payload = Buffer.from([0, 255, 65, 0, 128, 10, 11]);
+  const query = { roomId, name: "notes 1.bin" };
+  const uploaded = await second.files(editor, query, payload);
+  const { key: fileKey } = await uploaded.json();
+  assert.match(fileKey, /^[a-f0-9-]{36}-notes_1\.bin$/);
+  const listing = await first.files(other, { roomId });
+  assert.deepEqual((await listing.json()).keys, [fileKey]);
+  const download = { roomId, key: fileKey };
+  const file = await first.files(other, download);
+  assert.equal(
+    file.headers.get("content-disposition"),
+    'attachment; filename="notes_1.bin"',
+  );
+  assert.equal(file.headers.get("x-content-type-options"), "nosniff");
+  assert.match(file.headers.get("cache-control"), /no-store/);
+  assert.deepEqual(Buffer.from(await file.arrayBuffer()), payload);
+  const calls = stats.storageCalls;
+  await first.files(other, query, payload, 403);
+  await first.request(owner, "access", {
+    roomId,
+    userId: other,
+    role: "remove",
+  });
+  await second.files(other, { roomId }, undefined, 403);
+  await second.files(other, download, undefined, 403);
+  await second.files(other, query, payload, 403);
+  stats.unverified = editor;
+  await second.files(editor, download, undefined, 401);
+  stats.unverified = null;
+  stats.publicBucket = true;
+  await second.health(503);
+  await first.files(owner, query, payload, 503);
+  await second.files(editor, download, undefined, 503);
+  await first.files(owner, { roomId }, undefined, 503);
+  assert.equal(
+    stats.storageCalls,
+    calls,
+    "Denied requests must not reach object storage",
+  );
+  stats.publicBucket = false;
+  await first.health(200);
+  console.log(
+    "PASS file bytes, viewer reads, revoked access and public-bucket rejection",
+  );
+}
+
+async function verify() {
+  const { server, stats, release } = gateway();
+  const api = await listen(server);
+  try {
+    const incomplete = await start(api, { SUPABASE_PUBLISHABLE_KEY: "" });
+    await incomplete.health(503);
+    await stop(incomplete.worker);
+    const mismatched = await start(api, {
+      TEST_CANONICAL_SITE: "http://127.0.0.1:1",
+    });
+    assert.match(
+      (await mismatched.request(owner, "google", {}, 403)).error,
+      /Open Syncroom at/,
+    );
+    await stop(mismatched.worker);
+    const first = await start(api);
+    const alias = await fetch(first.site + "/api/local", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: "http://localhost:9999",
+      },
+      body: JSON.stringify({ action: "google" }),
+    });
+    assert.equal(alias.status, 403);
+    assert.equal(alias.headers.has("set-cookie"), false);
+    const second = await start(api);
+    assert.notEqual(first.worker.pid, second.worker.pid);
+    const a = first.request,
+      b = second.request;
+    await first.health(200);
+    await a(owner, "commit", {}, 400);
+    assert.equal((await a(owner, "session")).user.id, owner);
+    // Exercise migrated identities and room state through both real Next processes.
+    const { seedLegacy } = await import("./test-migration.mjs");
+    const { plan } = await import("./legacy-migration.mjs");
+    const { rows, query, source } = await seedLegacy(true);
+    await sql(plan(rows, true, { commit: true }));
+    const [legacy] = (await a(owner, "list")).rooms;
+    assert.equal(legacy.role, "owner");
+    assert.equal(legacy.title, "Revised 🌱");
+    const migrated = { roomId: legacy.id };
+    assert.equal((await b(editor, "room", migrated)).room.role, "editor");
+    await a(other, "room", migrated, 403);
+    const migratedSync = { ...migrated, userId: editor, clientId: "migrated" };
+    const before = merge(new Y.Doc(), await b(editor, "sync", migratedSync));
+    assert.match(before.getXmlFragment("content").toString(), /Start Hello 🌎/);
+    assert.equal(await sql(query), source);
+    const { room } = await a(owner, "create", { title: "Hosted test" });
+    const roomId = room.id;
+    const { token } = await a(owner, "invite", {
+      roomId,
+      email: "editor@example.org",
+      role: "editor",
+    });
+    stats.unverified = editor;
+    assert.ok((await b(editor, "session")).user === null);
+    await b(editor, "join", { token }, 401);
+    stats.unverified = null;
+    await b(other, "join", { token, email: "editor@example.org" }, 403);
+    assert.equal((await b(editor, "join", { token })).room.role, "editor");
+    await verifyFiles(first, second, stats, roomId);
+    const A = { roomId, userId: owner, clientId: "alpha" },
+      B = { roomId, userId: editor, clientId: "beta" };
+    await b(editor, "sync", A, 401);
+    const local = merge(new Y.Doc(), await a(owner, "sync", A));
+    const remote = merge(new Y.Doc(), await b(editor, "sync", B));
+    const [one, two] = await Promise.all([
+      a(owner, "sync", { ...A, ...batch(local, "A") }),
+      b(editor, "sync", { ...B, ...batch(remote, "B") }),
+    ]);
+    merge(local, one);
+    merge(remote, two);
+    merge(local, await b(owner, "sync", A));
+    merge(remote, await a(editor, "sync", B));
+    assert.deepEqual(
+      Y.encodeStateAsUpdate(local),
+      Y.encodeStateAsUpdate(remote),
+    );
+    assert.match(
+      local.getXmlFragment("content").toString(),
+      /^<paragraph>(AB|BA)<\/paragraph>$/,
+    );
+    assert.equal(stats.conflicts, 1);
+    assert.equal(stats.commits, 2);
+    console.log(
+      "PASS two Next processes, verified invites, forced CAS conflict and convergence",
+    );
+
+    // Terminate Next after PostgreSQL commits but before the HTTP acknowledgment.
+    const upload = { ...A, ...batch(local, "C") };
+    stats.crash = first.worker;
+    await assert.rejects(
+      a(owner, "sync", upload),
+      /fetch failed|terminated|socket/i,
+    );
+    await stop(second.worker);
+    assert.equal(stats.crashed, true);
+    const restarted = await start(api);
+    const fresh = merge(
+      new Y.Doc(),
+      await restarted.request(editor, "sync", B),
+    );
+    assert.deepEqual(
+      Y.encodeStateAsUpdate(fresh),
+      Y.encodeStateAsUpdate(local),
+    );
+    await restarted.request(owner, "sync", upload);
+    const replayed = merge(
+      new Y.Doc(),
+      await restarted.request(editor, "sync", B),
+    );
+    assert.deepEqual(
+      Y.encodeStateAsUpdate(replayed),
+      Y.encodeStateAsUpdate(local),
+    );
+    assert.equal(
+      await sql(
+        `select count(*) from syncroom_v2_private.updates where room_id='${roomId}';`,
+      ),
+      "4",
+    );
+    console.log(
+      "PASS post-commit crash, fresh process recovery and idempotent retry",
+    );
+    await restarted.request(editor, "sync", {
+      ...migratedSync,
+      ...batch(before, "Recovered "),
+    });
+    const after = merge(
+      new Y.Doc(),
+      await restarted.request(owner, "sync", {
+        ...migrated,
+        userId: owner,
+        clientId: "verify",
+      }),
+    );
+    assert.match(
+      after.getXmlFragment("content").toString(),
+      /Recovered Start Hello 🌎/,
+    );
+    assert.equal(await sql(query), source);
+    console.log(
+      "PASS legacy owner, editor, nonmember, title, converted content and new write through hosted routes",
+    );
+    await browserFlow(restarted.site, stats);
+  } finally {
+    release();
+    await Promise.all([...workers].map(stop));
+    server.closeAllConnections();
+    server.close();
+  }
+}
+
+if (process.argv[2] === "serve" && process.send) await serveNext();
+else await withDatabase(verify);
+async function browserFlow(site, stats) {
+  const { chromium } = await import("playwright");
+  const browser = await chromium.launch();
+  const errors = [];
+  try {
+    const page = async (id) => {
+      const ctx = await browser.newContext();
+      if (id)
+        await ctx.addCookies([
+          {
+            name: "syncroom-access",
+            value: tokens.get(id),
+            url: site,
+            httpOnly: true,
+          },
+        ]);
+      const p = await ctx.newPage();
+      p.setDefaultTimeout(40000);
+      p.on("response", (r) => {
+        if (r.status() >= 400)
+          console.log("Browser status", r.status(), new URL(r.url()).pathname);
+      });
+      p.on("pageerror", (e) => errors.push(e.name));
+      return p;
+    };
+    const a = await page(owner),
+      b = await page(editor),
+      anonymous = await page();
+    await anonymous.goto(site);
+    await anonymous.getByText("Continue with Google").waitFor();
+    await a.goto(site);
+    const click = (p, name) =>
+      p.getByRole("button", { name, exact: typeof name === "string" }).click();
+    await click(a, /New document/);
+    await a.locator("[name=title]").fill("Hosted browser");
+    await click(a, "Create document");
+    const body = (p) => p.getByLabel("Document body");
+    await body(a).waitFor();
+    await click(a, "Share");
+    await a.getByLabel("Invitation access").selectOption("editor");
+    await a.getByLabel("Recipient email").fill("editor@example.org");
+    await click(a, "Create invite link");
+    const link = await a.getByLabel("Invitation link").inputValue();
+    assert.equal(new URL(link).origin, site);
+    await click(a, "Close");
+    await b.goto(link);
+    await body(b).click();
+    await b.keyboard.press("Control+End");
+    stats.slow = true;
+    await b.keyboard.insertText("Hosted collaboration");
+    await body(b).filter({ hasText: "Hosted collaboration" }).waitFor();
+    await body(a).filter({ hasText: "Hosted collaboration" }).waitFor();
+    await b.getByRole("status").filter({ hasText: "Saved" }).waitFor();
+    assert.equal(stats.slow, false);
+    await a.reload();
+    await body(a).filter({ hasText: "Hosted collaboration" }).waitFor();
+    console.log(
+      "PASS hosted Chromium recipient sharing, slow commit and reload",
+      browser.version(),
+    );
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+}
