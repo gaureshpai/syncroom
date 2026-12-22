@@ -22,6 +22,7 @@ jobs:
           persist-credentials: false
       - uses: pnpm/action-setup@v4
         with:
+          package_json_file: editor-v2/package.json
           version: 11.9.0
       - uses: actions/setup-node@v4
         with:
