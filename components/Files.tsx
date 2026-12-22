@@ -14,11 +14,12 @@ export function Files({
   const [keys, setKeys] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [offset, setOffset] = useState(0);
+  // Each request has a fresh identity, even when retrying the same offset.
+  const [page, setPage] = useState({ offset: 0 });
   const [next, setNext] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
-  const [attempt, retry] = useState(0);
   useEffect(() => {
+    const { offset } = page;
     setLoading(true);
     setError("");
     let active = true;
@@ -43,7 +44,7 @@ export function Files({
     return () => {
       active = false;
     };
-  }, [path, offset, attempt]);
+  }, [path, page]);
   async function upload(file: File) {
     setBusy(true);
     setError("");
@@ -92,13 +93,8 @@ export function Files({
       ))}
       {loading && <p>Loading files…</p>}
       {!loading && next !== null && (
-        <button
-          type="button"
-          onClick={() =>
-            next === offset ? retry((n) => n + 1) : setOffset(next)
-          }
-        >
-          {next === offset ? "Retry listing" : "Load more files"}
+        <button type="button" onClick={() => setPage({ offset: next })}>
+          {next === page.offset ? "Retry listing" : "Load more files"}
         </button>
       )}
     </section>

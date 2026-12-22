@@ -953,14 +953,40 @@ async function browserFlow(site, stats) {
       exact: true,
     });
     assert.equal(await oldest.count(), 0);
+    // Fail just the first page-two request, then allow a real same-offset retry.
+    const offsets = [];
+    const listing = (url) =>
+      url.pathname === "/api/files" && url.searchParams.has("offset");
+    await a.route(listing, async (route) => {
+      offsets.push(new URL(route.request().url()).searchParams.get("offset"));
+      if (offsets.length === 1) return route.abort("failed");
+      return route.continue();
+    });
     await click(a, "Load more files");
+    await a.getByText("Unable to list files.", { exact: true }).waitFor();
+    assert.equal(
+      await a.getByRole("link", { name: /^attachment-/ }).count(),
+      100,
+    );
+    await click(a, "Retry listing");
     await oldest.waitFor();
+    await a.unroute(listing);
+    assert.deepEqual(offsets, ["100", "100"]);
+    assert.equal(await a.getByText("Unable to list files.").count(), 0);
+    assert.equal(
+      await a
+        .getByRole("button", { name: /Retry listing|Load more files/ })
+        .count(),
+      0,
+    );
     assert.equal(
       await a.getByRole("link", { name: /^attachment-/ }).count(),
       101,
     );
     await click(a, "Close");
-    console.log("PASS 101 files, oldest discoverable on second page");
+    console.log(
+      "PASS 101 files, same-offset retry preserved page one and recovered page two",
+    );
     await click(a, "Share");
     await a.getByLabel("Invitation access").selectOption("editor");
     await a.getByLabel("Recipient email").fill("editor@example.org");
