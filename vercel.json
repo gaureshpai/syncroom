@@ -1,0 +1,7 @@
+{
+  "git": {
+    "deploymentEnabled": {
+      "feature/syncroom-yjs-hosted": false
+    }
+  }
+}
