@@ -148,6 +148,7 @@ function gateway() {
   });
   const objects = new Map();
   const stats = {
+    objects,
     gatewayErrors: [],
     password: randomUUID(),
     publicBucket: false,
@@ -281,12 +282,14 @@ function gateway() {
         stats.storageCalls++;
         const bucket = "syncroom-v2-files/";
         if (path === root + "list/syncroom-v2-files" && req.method === "POST") {
-          const { prefix } = JSON.parse(Buffer.concat(chunks));
+          const { prefix, offset, limit } = JSON.parse(Buffer.concat(chunks));
+          assert.ok(Number.isInteger(offset) && offset >= 0);
+          assert.equal(limit, 101);
           assert.match(prefix, /^[a-f0-9]{12}\/$/);
           const names = Array.from(objects.keys())
             .filter((k) => k.startsWith(prefix))
             .map((k) => ({ name: k.slice(prefix.length) }));
-          return reply(200, names);
+          return reply(200, names.reverse().slice(offset, offset + limit));
         }
         if (req.method === "POST" && path.startsWith(root + bucket)) {
           const name = path.slice((root + bucket).length);
@@ -402,6 +405,18 @@ async function verifyFiles(first, second, stats, roomId) {
   assert.match(fileKey, /^[a-f0-9-]{36}-notes_1\.bin$/);
   const listing = await first.files(other, { roomId });
   assert.deepEqual((await listing.json()).keys, [fileKey]);
+  for (let i = 0; i < 100; i++)
+    stats.objects.set(roomId + "/" + randomUUID() + "-file.txt", payload);
+  const firstPage = await (await first.files(other, { roomId })).json();
+  assert.equal(firstPage.keys.length, 100);
+  assert.equal(firstPage.nextOffset, 100);
+  const older = { roomId, offset: firstPage.nextOffset };
+  assert.deepEqual(await (await second.files(other, older)).json(), {
+    keys: [fileKey],
+    nextOffset: null,
+  });
+  for (const offset of ["-1", "1.5", "1e9", "1000000000"])
+    await first.files(other, { roomId, offset }, undefined, 400);
   const download = { roomId, key: fileKey };
   const file = await first.files(other, download);
   assert.equal(
@@ -419,6 +434,7 @@ async function verifyFiles(first, second, stats, roomId) {
     role: "remove",
   });
   await second.files(other, { roomId }, undefined, 403);
+  await second.files(other, older, undefined, 403);
   await second.files(other, download, undefined, 403);
   await second.files(other, query, payload, 403);
   stats.unverified = editor;
@@ -924,6 +940,27 @@ async function browserFlow(site, stats) {
     await click(a, "Create document");
     const body = (p) => p.getByLabel("Document body");
     await body(a).waitFor();
+    const fileRoom = new URL(a.url()).searchParams.get("room");
+    for (let i = 0; i < 101; i++)
+      stats.objects.set(
+        fileRoom + "/" + randomUUID() + "-attachment-" + i + ".txt",
+        Buffer.from("synthetic"),
+      );
+    await click(a, "Details");
+    await a.getByRole("button", { name: "Load more files" }).waitFor();
+    const oldest = a.getByRole("link", {
+      name: "attachment-0.txt",
+      exact: true,
+    });
+    assert.equal(await oldest.count(), 0);
+    await click(a, "Load more files");
+    await oldest.waitFor();
+    assert.equal(
+      await a.getByRole("link", { name: /^attachment-/ }).count(),
+      101,
+    );
+    await click(a, "Close");
+    console.log("PASS 101 files, oldest discoverable on second page");
     await click(a, "Share");
     await a.getByLabel("Invitation access").selectOption("editor");
     await a.getByLabel("Recipient email").fill("editor@example.org");

@@ -14,22 +14,36 @@ export function Files({
   const [keys, setKeys] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [offset, setOffset] = useState(0);
+  const [next, setNext] = useState<number | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [attempt, retry] = useState(0);
   useEffect(() => {
+    setLoading(true);
+    setError("");
     let active = true;
-    fetch(path, { cache: "no-store" })
+    fetch(path + "&offset=" + offset, { cache: "no-store" })
       .then(async (response) => {
         if (!response.ok) throw Error();
         const data = await response.json();
-        if (active)
+        if (active) {
+          setNext(data.nextOffset);
           setKeys((prev) => Array.from(new Set([...prev, ...data.keys])));
+        }
       })
       .catch(() => {
-        if (active) setError("Unable to list files.");
+        if (active) {
+          setNext(offset);
+          setError("Unable to list files.");
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
       });
     return () => {
       active = false;
     };
-  }, [path]);
+  }, [path, offset, attempt]);
   async function upload(file: File) {
     setBusy(true);
     setError("");
@@ -76,6 +90,17 @@ export function Files({
           </a>
         </p>
       ))}
+      {loading && <p>Loading files…</p>}
+      {!loading && next !== null && (
+        <button
+          type="button"
+          onClick={() =>
+            next === offset ? retry((n) => n + 1) : setOffset(next)
+          }
+        >
+          {next === offset ? "Retry listing" : "Load more files"}
+        </button>
+      )}
     </section>
   );
 }

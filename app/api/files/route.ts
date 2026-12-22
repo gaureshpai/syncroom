@@ -107,20 +107,28 @@ async function files(request: NextRequest) {
         },
       });
     }
+    const raw = query.get("offset") ?? "0";
+    if (!/^(0|[1-9]\d{0,8})$/.test(raw))
+      throw new RequestError("Invalid offset.");
+    const offset = Number(raw);
+    const pageSize = 100;
     const items = await (
       await service(root + "list/" + bucket, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           prefix: roomId + "/",
-          limit: 100,
+          offset,
+          limit: pageSize + 1,
           sortBy: { column: "created_at", order: "desc" },
         }),
       })
     ).json();
     return Response.json(
       {
+        nextOffset: items.length > pageSize ? offset + pageSize : null,
         keys: items
+          .slice(0, pageSize)
           .map((item: { name: string }) => item.name)
           .filter((name: string) => valid.test(name)),
       },
