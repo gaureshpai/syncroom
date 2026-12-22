@@ -308,8 +308,18 @@ export async function hostedAuth(
     return json({ user: (await session(store))?.user ?? null });
   if (action === "logout") {
     let revocationUnconfirmed = false;
+    // A stale account control must not cancel another tab's recovery or
+    // clear credentials when the Auth service cannot verify the actor.
+    let current: Session | null = null;
+    if (input.expectedActorId !== undefined) {
+      if (store.read("recovery") || store.read("pkce"))
+        throw new HostedAuthError("Account changed. Reopen Syncroom.", 409);
+      current = await session(store);
+      if (!current || current.user.id !== input.expectedActorId)
+        throw new HostedAuthError("Account changed. Reopen Syncroom.", 409);
+    }
     try {
-      const current = await session(store);
+      current ??= await session(store);
       if (current) await auth("/logout?scope=local", {}, current.accessToken);
     } catch (error) {
       if (!(error instanceof HostedAuthError)) throw error;

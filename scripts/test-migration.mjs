@@ -52,6 +52,16 @@ export async function seedLegacy(append) {
 }
 async function rehearsal(append) {
   const { doc, query, source, rows } = await seedLegacy(append);
+  for (const value of ["false", "true", 0, 1, null]) {
+    assert.throws(() => inventory(value), /append must be boolean/);
+    assert.throws(() => plan(rows, value), /append must be boolean/);
+    assert.throws(() => rollback(value), /append must be boolean/);
+    assert.throws(
+      () => plan(rows, append, { commit: value }),
+      /commit must be boolean/,
+    );
+  }
+  assert.match(plan(rows, append, { commit: false }), /rollback;$/);
   const auth = await sql(
     "select jsonb_agg(to_jsonb(u) order by id) from auth.users u",
   );

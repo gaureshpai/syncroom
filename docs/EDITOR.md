@@ -2,11 +2,11 @@
 
 Open the existing site at / after selecting editor mode. Run every command from the repository root. No account, room or queued edit moves automatically.
 
-[User guide](docs/GUIDE.md) · [Local walkthrough](docs/Syncroom-demo.webm) · [Architecture](ARCHITECTURE.md) · [Release gates](docs/RELEASE.md) · [Operations](OPERATIONS.md)
+[User guide](GUIDE.md) · [Local walkthrough](Syncroom-demo.webm) · [Architecture](ARCHITECTURE.md) · [Release gates](RELEASE.md) · [Operations](OPERATIONS.md)
 
-[Supabase setup and architecture](docs/HOSTED.md) · [Migration and rollback](docs/MIGRATION.md) · [Earlier test results and current commands](docs/VERIFICATION.md)
+[Supabase setup and architecture](HOSTED.md) · [Migration and rollback](MIGRATION.md) · [Earlier test results and current commands](VERIFICATION.md)
 
-This guide covers the editor with SQLite. The site starts in legacy mode unless you select the editor explicitly. See [site modes](README.md#site-modes) before starting.
+This guide covers the editor with SQLite. The site starts in legacy mode unless you select the editor explicitly. See [site modes](../README.md#site-modes) before starting.
 
 A standalone collaborative word processor. One Next.js process hosts the UI and API. Node's SQLite module stores accounts, room permissions and Yjs documents on the same machine. No external accounts, email provider, hosted database or separate sync daemon are required.
 
@@ -47,4 +47,4 @@ After `pnpm build`, use the matching installed browser engines and run `pnpm tes
 - [Operations and recovery](OPERATIONS.md) covers startup, health checks, save failures, backups, restores and test commands.
 - [Audit and validation](EDITOR_SYNC.md) records the original implementation, backup and restore drills, measured load, browser interoperability and remaining gaps.
 
-For hosted password resets and opt-in invitation delivery see [hosted operations](docs/HOSTED.md). Before changing origins follow the [offline device checklist](docs/RECONCILIATION.md).
+For hosted password resets and opt-in invitation delivery see [hosted operations](HOSTED.md). Before changing origins follow the [offline device checklist](RECONCILIATION.md).

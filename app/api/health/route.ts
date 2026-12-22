@@ -30,6 +30,12 @@ async function editorHealth() {
       status: "ok",
       persistence: backend,
       transport: "http",
+      ...(backend === "sqlite" &&
+      /^syncroom-test-[a-f0-9-]{36}$/.test(
+        process.env.SYNCROOM_TEST_INSTANCE ?? "",
+      )
+        ? { testInstance: process.env.SYNCROOM_TEST_INSTANCE }
+        : {}),
     });
   } catch {
     return Response.json(

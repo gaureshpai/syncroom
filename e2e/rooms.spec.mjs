@@ -9,6 +9,16 @@ import { collaboration } from "../scripts/collaboration.mjs";
 
 let base = process.env.SYNCROOM_TEST_URL;
 let server;
+const peerPages = new Set();
+async function peerPage(browser) {
+  const peer = await browser.newPage();
+  peerPages.add(peer);
+  return peer;
+}
+test.afterEach(async () => {
+  await Promise.all([...peerPages].map((page) => page.close()));
+  peerPages.clear();
+});
 test.beforeAll(async () => {
   if (base) {
     expect(base).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
@@ -32,8 +42,16 @@ test.beforeAll(async () => {
     ]);
     base = "http://127.0.0.1:" + port;
   }
-  const health = await fetch(base + "/api/health");
-  expect(await health.json()).toMatchObject({
+  const health = await fetch(base + "/api/health", { redirect: "error" });
+  const report = await health.json();
+  if (process.env.SYNCROOM_TEST_URL) {
+    // Loopback alone could also be a real local workspace.
+    expect(process.env.SYNCROOM_TEST_INSTANCE).toMatch(
+      /^syncroom-test-[a-f0-9-]{36}$/,
+    );
+    expect(report.testInstance).toBe(process.env.SYNCROOM_TEST_INSTANCE);
+  }
+  expect(report).toMatchObject({
     status: "ok",
     persistence: "sqlite",
   });
@@ -190,7 +208,7 @@ test("password admission, title refresh, room isolation and deletion", async ({
   page: a,
   browser,
 }) => {
-  const b = await browser.newPage();
+  const b = await peerPage(browser);
   await account(a, "writer");
   await account(b, "reader");
   await create(a, "Private draft");
@@ -228,8 +246,8 @@ test("simultaneous offline replacements merge in both reconnect orders", async (
   page: a,
   browser,
 }) => {
-  const b = await account(await browser.newPage(), "reviewer");
-  const c = await account(await browser.newPage(), "observer");
+  const b = await account(await peerPage(browser), "reviewer");
+  const c = await account(await peerPage(browser), "observer");
   await account(a, "author");
   await create(a, "Concurrent changes");
   await invite(a, b, "editor");
@@ -243,8 +261,8 @@ test("one-use invitation, comments, resolution and viewer boundaries", async ({
   browser,
 }) => {
   await account(a, "owner");
-  const b = await account(await browser.newPage(), "viewer");
-  const outsider = await account(await browser.newPage(), "outsider");
+  const b = await account(await peerPage(browser), "viewer");
+  const outsider = await account(await peerPage(browser), "outsider");
   await create(a, "Comments");
   const link = await invite(a, b, "viewer");
   await outsider.goto(link);
@@ -294,11 +312,25 @@ test("previous account's offline edits stay private until that account returns",
 /** A disconnected HTTP response does not prove a request never reached
  * PostgreSQL or SQLite. Fence the writer before creating an unsent draft. */
 async function disconnectWriter(page) {
-  const block = (route) => route.abort("internetdisconnected");
-  await page.route("**/api/local", block);
+  // Chromium can deliver a loopback POST even if Playwright reports it
+  // aborted. Fail before fetch for a strictly unsent draft. The in-flight
+  // tests below separately forward requests through the real server.
+  await page.evaluate(() => {
+    const send = window.fetch;
+    window.fetch = (input, init) => {
+      const url = input instanceof Request ? input.url : input;
+      if (new URL(url, location.href).pathname === "/api/local")
+        return Promise.reject(new TypeError("Offline test transport"));
+      return send.call(window, input, init);
+    };
+    window.restoreWriter = () => {
+      window.fetch = send;
+      delete window.restoreWriter;
+    };
+  });
   await page.context().setOffline(true);
   return async () => {
-    await page.unroute("**/api/local", block);
+    await page.evaluate(() => window.restoreWriter?.());
     await page.context().setOffline(false);
   };
 }
@@ -319,16 +351,22 @@ async function setRole(owner, member, role) {
 
 // Hold either side of the real HTTP transaction. A success response is
 // generated after SQLite COMMIT. Its arrival in the editor may be much later.
-for (const accepted of [true, false]) {
-  test(`in-flight downgrade: ${accepted ? "commit before role change, delay acknowledgement" : "role change before write, preserve draft"}`, async ({
+for (const scenario of ["acknowledged", "revoked", "lost response"]) {
+  const accepted = scenario !== "revoked";
+  const lost = scenario === "lost response";
+  test(`in-flight downgrade: ${lost ? "commit, lose response, retain until regrant" : accepted ? "commit before role change, delay acknowledgement" : "role change before write, preserve draft"}`, async ({
     page,
     browser,
   }) => {
     const owner = await account(
-      await browser.newPage(),
-      accepted ? "earlyowner" : "lateowner",
+      await peerPage(browser),
+      lost ? "lostowner" : accepted ? "earlyowner" : "lateowner",
     );
-    const member = accepted ? "earlywriter" : "latewriter";
+    const member = lost
+      ? "lostwriter"
+      : accepted
+        ? "earlywriter"
+        : "latewriter";
     await account(page, member);
     await create(owner, "In flight");
     await invite(owner, page, "editor");
@@ -358,8 +396,9 @@ for (const accepted of [true, false]) {
           held.resolve();
           await release.promise;
         }
-        times.delivered = performance.now();
-        await route.fulfill({ response });
+        times.responseReleased = performance.now();
+        if (lost) await route.abort("failed");
+        else await route.fulfill({ response });
         finished.resolve(response.status());
       } catch (error) {
         held.reject(error);
@@ -379,18 +418,22 @@ for (const accepted of [true, false]) {
     const status = await finished.promise;
     console.log(
       "in-flight HTTP boundaries (monotonic ms)",
-      JSON.stringify({ ...times, status }),
+      JSON.stringify({ ...times, status, lost }),
     );
     expect(status).toBe(accepted ? 200 : 403);
     expect(times.clientSent).toBeLessThanOrEqual(times.downgradeStarted);
-    expect(times.delivered).toBeGreaterThanOrEqual(times.downgradeConfirmed);
+    expect(times.responseReleased).toBeGreaterThanOrEqual(
+      times.downgradeConfirmed,
+    );
     if (accepted)
       expect(times.serverResponded).toBeLessThanOrEqual(times.downgradeStarted);
     else
       expect(times.forwarded).toBeGreaterThanOrEqual(times.downgradeConfirmed);
     const verifyViewer = async () => {
       await expect(page.getByRole("status")).toContainText(
-        accepted ? "View only · Saved" : "View only · Local edits pending",
+        accepted && !lost
+          ? "View only · Saved"
+          : "View only · Local edits pending",
       );
       await expect(page.locator(editor)).toHaveAttribute(
         "contenteditable",
@@ -403,7 +446,7 @@ for (const accepted of [true, false]) {
             k.startsWith("syncroom:outbox:"),
           ),
         ),
-      ).toBe(!accepted);
+      ).toBe(!accepted || lost);
     };
     await verifyViewer();
     await page.reload();
@@ -427,7 +470,7 @@ test("storage failure and downgrade keep an exportable offline draft", async ({
   page,
   browser,
 }) => {
-  const owner = await account(await browser.newPage(), "draftowner");
+  const owner = await account(await peerPage(browser), "draftowner");
   await account(page, "draftwriter");
   await create(owner, "Quota");
   await invite(owner, page, "editor");
@@ -446,7 +489,13 @@ test("storage failure and downgrade keep an exportable offline draft", async ({
   );
   await button(owner, "Share").click();
   await setRole(owner, "draftwriter", "viewer");
+  const rejected = page.waitForResponse((response) => {
+    if (response.url() !== base + "/api/local") return false;
+    const data = response.request().postDataJSON();
+    return data.action === "sync" && !!data.update;
+  });
   await reconnect();
+  expect((await rejected).status()).toBe(403);
   await expect(page.getByRole("status")).toContainText(
     "Not saved · local draft",
   );
@@ -474,7 +523,7 @@ test("regaining edit access replays valid slots and retains damaged ones", async
   page,
   browser,
 }) => {
-  const owner = await account(await browser.newPage(), "custodian");
+  const owner = await account(await peerPage(browser), "custodian");
   await account(page, "recoverer");
   await create(owner, "Damaged queue");
   await invite(owner, page, "editor");
@@ -494,12 +543,18 @@ test("regaining edit access replays valid slots and retains damaged ones", async
   await page.goto("about:blank");
   await button(owner, "Share").click();
   await setRole(owner, "recoverer", "viewer");
+  // A live owner may be one poll behind. Read the persisted state afresh.
+  await owner.reload();
+  await saved(owner);
   await expect(owner.locator(editor)).toHaveText("");
+  await button(owner, "Share").click();
   await reconnect();
   await page.goto(base);
   await expect(page.getByText(/Pending local edits in 1/)).toBeVisible();
   await page.goto(url);
-  await expect(page.getByRole("status")).toContainText("View only");
+  await expect(page.getByRole("status")).toContainText(
+    "View only · Local edits pending",
+  );
   await expect(page.locator(editor)).toHaveText("");
   await setRole(owner, "recoverer", "editor");
   await expect(page.getByRole("status")).toContainText("Check local edits");

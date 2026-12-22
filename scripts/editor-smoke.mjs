@@ -212,6 +212,21 @@ test("access, concurrent Yjs writes, replay, presence, revocation and logout", a
   await a("sync", A, 401);
 });
 
+test("a stale tab cannot act on a newly signed-in account", async () => {
+  const browser = client();
+  const { user: first } = await signup(browser, "FirstTab");
+  const { user: next } = await signup(browser, "SecondTab");
+  const stale = { expectedActorId: first.id };
+  await browser("create", { ...stale, title: "Wrong owner" }, 409);
+  await browser("list", stale, 409);
+  await browser("logout", stale, 409);
+  assert.equal((await browser("session")).user.id, next.id);
+  assert.deepEqual(
+    (await browser("list", { expectedActorId: next.id })).rooms,
+    [],
+  );
+});
+
 test("reject invalid requests before opening a session", async () => {
   for (const [body, headers, status] of [
     [undefined, {}, 400],

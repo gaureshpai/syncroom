@@ -4,7 +4,7 @@ The [40-second walkthrough](Syncroom-demo.webm) shows an earlier local editor bu
 
 ## Try the walkthrough
 
-1. Start the [local editor](../EDITOR.md#run-locally). Open its URL in two separate browser profiles. Create an account in each profile using unique test names and passwords. Two tabs in one profile share sign-in cookies.
+1. Start the [local editor](EDITOR.md#run-locally). Open its URL in two separate browser profiles. Create an account in each profile using unique test names and passwords. Two tabs in one profile share sign-in cookies.
 2. In the first profile choose **New document**. Enter a title. Leave the room password empty for invitation-only access. Type a line and choose a heading in **Paragraph style**. Add a bulleted list and wait for **Saved**.
 3. Select **Share**, choose **Editor**, then **Create invite link**. In hosted mode enter the second account's confirmed email. Copy the link into the second profile. Send it privately. When the operator enables hosted mail, the owner can also choose **Email this link** once. Provider acceptance does not confirm delivery. Keep the original link private. Standalone links are bearer links. Anyone holding one could use it first.
 4. In the second profile add another list item. Confirm it appears in the first. Select text, add a comment and choose **Comment**. The second writer can respond. Resolve the comment once the review is complete.
@@ -37,7 +37,7 @@ The dashboard flags pending document records for this account and backend in thi
 
 The standalone server never sends email. Hosted email confirmation and Google sign-in require configured providers and a canonical app URL. Use the same browser for the sign-in request and callback. If a link opens under a different account, sign out and reopen the original link with the intended account. A failed recipient match does not spend the invitation.
 
-A room that disappears after a backend switch can still exist in the other store. Stop before creating a replacement or deleting browser storage. Check the server address and account with the operator. See [backup and restore](../OPERATIONS.md) and [legacy recovery](MIGRATION.md#cutover-fence-and-recovery).
+A room that disappears after a backend switch can still exist in the other store. Stop before creating a replacement or deleting browser storage. Check the server address and account with the operator. See [backup and restore](OPERATIONS.md) and [legacy recovery](MIGRATION.md#cutover-fence-and-recovery).
 
 ## Record another demonstration
 

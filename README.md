@@ -1,5 +1,7 @@
 # Syncroom
 
+> Run browser tests in a disposable checkout. The legacy Playwright server rebuilds `.next` with fixture settings on port 3100. Never serve that build to users. Build separately with the intended environment.
+
 One Next.js site serves both collaboration modes at `/`. The local code includes an integrated word editor. This checkout does not establish what is running on the public domains.
 
 ## Site modes
@@ -7,12 +9,12 @@ One Next.js site serves both collaboration modes at `/`. The local code includes
 | Mode | How to select it | Accounts and documents |
 | --- | --- | --- |
 | Legacy | Leave SYNCROOM_SITE_MODE and SYNCROOM_CUTOVER unset, or explicitly set SYNCROOM_SITE_MODE=legacy with no cutover flag | Existing Supabase login, lobby, Y.Text workspace and room APIs. |
-| Local editor | SYNCROOM_SITE_MODE=editor, SYNCROOM_BACKEND=sqlite and explicit SYNCROOM_DB, no cutover flag or Vercel environment | [Start with a new SQLite file](EDITOR.md#run-locally). Local accounts and documents stay on this host. |
+| Local editor | SYNCROOM_SITE_MODE=editor, SYNCROOM_BACKEND=sqlite and explicit SYNCROOM_DB, no cutover flag or Vercel environment | [Start with a new SQLite file](docs/EDITOR.md#run-locally). Local accounts and documents stay on this host. |
 | Hosted editor | SYNCROOM_SITE_MODE=editor, SYNCROOM_BACKEND=supabase, SYNCROOM_CUTOVER=confirmed, matching project and site origins, server keys and verified SQL fence | [Hosted setup](docs/HOSTED.md) uses the same confirmed Auth UUID after sign-in. [Migrate and reconcile](docs/MIGRATION.md) before switching. |
 
 The mode applies to the whole server. Users cannot choose it through a URL. Incomplete editor settings block access. Starting the site never converts data. The editor uses HTTP synchronization and blocks stale legacy writes. Avoid switching modes while tabs have pending edits.
 
-[Editor guide](docs/GUIDE.md) · [Architecture](ARCHITECTURE.md) · [Backup and tests](OPERATIONS.md) · [Release and rollback](docs/RELEASE.md)
+[Editor guide](docs/GUIDE.md) · [Architecture](docs/ARCHITECTURE.md) · [Backup and tests](docs/OPERATIONS.md) · [Release and rollback](docs/RELEASE.md)
 
 ## Legacy site
 
@@ -47,7 +49,7 @@ SUPABASE_SERVICE_ROLE_KEY=your-server-only-service-role-key
 Run `pnpm dev` and open `http://localhost:3000`. The SQL setup is in
 [`supabase/schema.sql`](supabase/schema.sql).
 
-For the complete free collaboration setup, see [YJS_SETUP.md](YJS_SETUP.md).
+For the complete free collaboration setup, see [YJS_SETUP.md](docs/YJS_SETUP.md).
 For an authorized legacy installation, rehearse `supabase/schema.sql` in a disposable restoration first. It includes upgrades through 008 and can be rerun. Back up and rehearse first; close old editor tabs during cutover. See [the rollout runbook](docs/ROLLOUT.md) for deployment and hosted verification. SQL does not configure Vercel secrets, Auth redirects or email.
 
 ### Legacy environment variables
@@ -87,7 +89,7 @@ The Vercel UI is intentionally not editable until Supabase Realtime and the auth
 Set Supabase Auth's site URL and redirect allow list to `NEXT_PUBLIC_SITE_URL`.
 The branded magic link template is in [`supabase/email-template.html`](supabase/email-template.html); paste it into Supabase Dashboard → Authentication → Email Templates → Magic Link.
 
-The Vercel API is intentionally separate from realtime transport. Vercel serves the UI and health check; Supabase Realtime owns WebSocket updates and Supabase Postgres owns durable Yjs state. See [YJS_SETUP.md](YJS_SETUP.md).
+The Vercel API is intentionally separate from realtime transport. Vercel serves the UI and health check; Supabase Realtime owns WebSocket updates and Supabase Postgres owns durable Yjs state. See [YJS_SETUP.md](docs/YJS_SETUP.md).
 
 ## Verification commands
 
@@ -99,7 +101,7 @@ pnpm test         # Executable unit and PostgreSQL regression tests
 pnpm build        # Production build
 ```
 
-Run `pnpm test:e2e` for legacy browser coverage, `pnpm test:editor` for editor browser coverage and `pnpm test:editor-unit` for editor regressions. After building, use `pnpm test:hosted` and `pnpm test:cutover` with disposable PostgreSQL fixtures. See [operations](OPERATIONS.md#run-the-checks) for prerequisites.
+Run `pnpm test:e2e` for legacy browser coverage, `pnpm test:editor` for editor browser coverage and `pnpm test:editor-unit` for editor regressions. After building, use `pnpm test:hosted` and `pnpm test:cutover` with disposable PostgreSQL fixtures. See [operations](docs/OPERATIONS.md#run-the-checks) for prerequisites.
 
 ## Legacy room flow
 

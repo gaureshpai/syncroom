@@ -60,6 +60,9 @@ async function files(request: NextRequest) {
     const session = await hostedSession(request);
     if (!session) throw new RequestError("Sign in again.", 401);
     const query = request.nextUrl.searchParams;
+    const expected = query.get("expectedActorId");
+    if (expected !== null && expected !== session.user.id)
+      throw new RequestError("Account changed. Reopen Syncroom.", 409);
     const roomId = query.get("roomId");
     if (!roomId || !/^[a-f0-9]{12}$/.test(roomId))
       throw new RequestError("Invalid room.");

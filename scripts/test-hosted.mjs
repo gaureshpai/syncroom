@@ -446,7 +446,7 @@ async function verifyRootSite(api, stats) {
   const { seedLegacy } = await import("./test-migration.mjs");
   const { plan } = await import("./legacy-migration.mjs");
   const { rows, query, source } = await seedLegacy(true);
-  const { site, request, health } = await start(api);
+  const { site, request, health, files } = await start(api);
   await health(503);
   await request(owner, "list", {}, 503);
   await sql(plan(rows, true, { commit: true }));
@@ -458,12 +458,24 @@ async function verifyRootSite(api, stats) {
   await health(200);
   const [room] = (await request(owner, "list")).rooms;
   assert.equal(room.title, "Revised 🌱");
+  const stale = { roomId: room.id, expectedActorId: editor };
+  await request(owner, "room", stale, 409);
+  await request(
+    owner,
+    "access",
+    { ...stale, userId: editor, role: "viewer" },
+    409,
+  );
+  await request(owner, "emailInvite", stale, 409);
+  await files(owner, stale, undefined, 409);
+  await files(owner, stale, Buffer.from("wrong account"), 409);
   const { chromium } = await import("playwright");
   const browser = await chromium.launch({
     executablePath: process.env.SYNCROOM_TEST_CHROMIUM || undefined,
   });
   try {
-    const page = await browser.newPage();
+    const context = await browser.newContext();
+    const page = await context.newPage();
     page.setDefaultTimeout(40000);
     const post = (path, data) =>
       page.request.post(site + path, { headers: { origin: site }, data });
@@ -503,6 +515,42 @@ async function verifyRootSite(api, stats) {
     assert.ok(doc.getXmlFragment("content").toString().includes(marker));
     await request(other, "room", { roomId: room.id }, 403);
     assert.equal(await sql(query), source);
+    await sql(
+      "alter table public.yjs_updates disable trigger syncroom_cutover",
+    );
+    try {
+      await page.close();
+      await context.addCookies([
+        {
+          name: "syncroom-access",
+          value: tokens.get(other),
+          url: site,
+          httpOnly: true,
+        },
+      ]);
+      const unavailable = await context.newPage();
+      await unavailable.goto(site);
+      await unavailable
+        .getByRole("button", { name: "Sign out of this browser" })
+        .click();
+      await unavailable
+        .getByText(/Remote revocation was not confirmed/)
+        .waitFor();
+      const remaining = await context.cookies(site);
+      assert.ok(
+        !remaining.some(({ name }) =>
+          ["syncroom-access", "syncroom-refresh"].includes(name),
+        ),
+      );
+      await unavailable.close();
+    } finally {
+      await sql(
+        "alter table public.yjs_updates enable trigger syncroom_cutover",
+      );
+    }
+    console.log(
+      "PASS stale actor guards and local logout while SQL fence is unavailable",
+    );
     console.log(
       "PASS root / password sign-in with fixture Auth, migrated editor UUID, edit, reload, owner readback, nonmember denial, legacy HTTP fence and original source preservation",
     );
@@ -801,6 +849,12 @@ async function browserFlow(site, stats) {
     await anonymous
       .getByRole("heading", { name: "Choose a new password" })
       .waitFor();
+    const staleLogout = await anonymous.request.post(site + "/api/local", {
+      headers: { origin: site },
+      data: { action: "logout", expectedActorId: editor },
+    });
+    assert.equal(staleLogout.status(), 409);
+    assert.equal(staleLogout.headers()["set-cookie"], undefined);
     const denied = await anonymous.request.post(site + "/api/local", {
       headers: { origin: site },
       data: { action: "list" },
@@ -833,6 +887,35 @@ async function browserFlow(site, stats) {
       0,
     );
     await signingOut.close();
+
+    // A second same-origin tab changes the shared cookie after the dashboard loads.
+    const stale = await page(owner);
+    await stale.goto(site);
+    await stale.getByRole("button", { name: /New document/ }).click();
+    const secondTab = await stale.context().newPage();
+    await secondTab.context().addCookies([
+      {
+        name: "syncroom-access",
+        value: tokens.get(editor),
+        url: site,
+        httpOnly: true,
+      },
+    ]);
+    const mismatched = await stale.request.post(site + "/api/local", {
+      headers: { origin: site },
+      data: { action: "logout", expectedActorId: owner },
+    });
+    assert.equal(mismatched.status(), 409);
+    assert.equal(mismatched.headers()["set-cookie"], undefined);
+    await stale.locator("[name=title]").fill("Wrong account");
+    await stale
+      .getByRole("button", { name: "Create document", exact: true })
+      .click();
+    await stale.getByText("Account changed. Reopen Syncroom.").waitFor();
+    await stale.context().close();
+    console.log(
+      "PASS stale dashboard rejects creation and logout after shared cookie switch",
+    );
     await a.goto(site);
     const click = (p, name) =>
       p.getByRole("button", { name, exact: typeof name === "string" }).click();

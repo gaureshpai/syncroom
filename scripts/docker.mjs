@@ -58,6 +58,8 @@ try {
     "none",
     "--name",
     name,
+    "--env",
+    "SYNCROOM_TEST_INSTANCE=" + name,
     "--volume",
     "/data",
     name,
@@ -91,7 +93,11 @@ try {
     {
       stdio: "inherit",
       windowsHide: true,
-      env: { ...process.env, SYNCROOM_TEST_URL: base },
+      env: {
+        ...process.env,
+        SYNCROOM_TEST_URL: base,
+        SYNCROOM_TEST_INSTANCE: name,
+      },
     },
   );
   const [code] = await once(tests, "exit");

@@ -188,6 +188,10 @@ export async function hostedPost(request: NextRequest, input: Input) {
       input;
     if (!actor || (action === "sync" && actor !== userId))
       throw new RequestError("Sign in again.", 401);
+    // An older tab may now share another account's cookies. userId can be
+    // the target of an access change, so check the expected actor separately.
+    if (input.expectedActorId !== undefined && input.expectedActorId !== actor)
+      throw new RequestError("Account changed. Reopen Syncroom.", 409);
     if (action === "sync") return NextResponse.json(await sync(actor, input));
     if (action === "emailInvite") {
       const { site } = settings();

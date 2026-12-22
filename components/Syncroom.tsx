@@ -146,7 +146,7 @@ function Account({ user }: { user: User }) {
               run(async () => {
                 const result = await request<{
                   revocationUnconfirmed?: boolean;
-                }>("logout");
+                }>("logout", { expectedActorId: user.id });
                 history.replaceState(
                   null,
                   "",
@@ -515,10 +515,10 @@ function Dashboard({
     return () => window.removeEventListener("storage", refresh);
   }, [user.id, user.hosted]);
   useEffect(() => {
-    request<{ rooms: Summary[] }>("list")
+    request<{ rooms: Summary[] }>("list", { expectedActorId: user.id })
       .then((res) => setRooms(res.rooms))
       .catch((e) => setError(e.message));
-  }, []);
+  }, [user.id]);
   const filtered = rooms?.filter((room) =>
     room.title.toLowerCase().includes(search.toLowerCase().trim()),
   );
@@ -611,15 +611,19 @@ function Dashboard({
           </div>
         )}
       </section>
-      {modal && <RoomForm mode={modal} close={() => setModal(null)} />}
+      {modal && (
+        <RoomForm actorId={user.id} mode={modal} close={() => setModal(null)} />
+      )}
     </main>
   );
 }
 
 function RoomForm({
+  actorId,
   mode,
   close,
 }: {
+  actorId: string;
   mode: "create" | "join";
   close: () => void;
 }) {
@@ -640,8 +644,9 @@ function RoomForm({
             const { room } = await request<{ room: Room }>(
               mode,
               token
-                ? { token }
+                ? { token, expectedActorId: actorId }
                 : {
+                    expectedActorId: actorId,
                     ...(joining
                       ? { roomId: code }
                       : {
@@ -732,6 +737,7 @@ function Share({
                 token: string;
                 mailEnabled?: boolean;
               }>("invite", {
+                expectedActorId: user.id,
                 roomId: room.id,
                 role,
                 ...(user.hosted ? { email: recipient.trim() } : {}),
@@ -802,7 +808,12 @@ function Share({
             </div>
           )}
           {user.hosted && link && mailEnabled && (
-            <InvitationEmail key={link} roomId={room.id} link={link} />
+            <InvitationEmail
+              actorId={user.id}
+              key={link}
+              roomId={room.id}
+              link={link}
+            />
           )}
           <small>
             {user.hosted
@@ -838,6 +849,7 @@ function Share({
                   update(
                     (
                       await request<{ room: Room }>("access", {
+                        expectedActorId: user.id,
                         roomId: room.id,
                         userId: member.id,
                         role: next,
@@ -874,7 +886,10 @@ function Workspace({ initial, user }: { initial: Room; user: User }) {
     let active = true;
     const refresh = () => {
       if (!document.hidden)
-        request<{ room: Room }>("room", { roomId: id })
+        request<{ room: Room }>("room", {
+          roomId: id,
+          expectedActorId: user.id,
+        })
           .then((data) => {
             if (active) setRoom(data.room);
           })
@@ -890,7 +905,7 @@ function Workspace({ initial, user }: { initial: Room; user: User }) {
       clearInterval(timer);
       window.removeEventListener("focus", refresh);
     };
-  }, [id, modal]);
+  }, [id, modal, user.id]);
   return (
     <main className="sr-work">
       <header className="sr-row sr-bar">
@@ -920,6 +935,7 @@ function Workspace({ initial, user }: { initial: Room; user: User }) {
                   setRoom(
                     (
                       await request<{ room: Room }>("rename", {
+                        expectedActorId: user.id,
                         roomId: id,
                         title,
                       })
@@ -1017,7 +1033,13 @@ function Workspace({ initial, user }: { initial: Room; user: User }) {
                   }
                 />
               </details>
-              {user.hosted && <Files roomId={id} writable={!viewer && !!doc} />}
+              {user.hosted && (
+                <Files
+                  actorId={user.id}
+                  roomId={id}
+                  writable={!viewer && !!doc}
+                />
+              )}
               <details>
                 <summary>How does live editing work?</summary>
                 <p>
@@ -1043,6 +1065,7 @@ function Workspace({ initial, user }: { initial: Room; user: User }) {
                     )
                       run(async () => {
                         await request(owner ? "delete" : "leave", {
+                          expectedActorId: user.id,
                           roomId: id,
                         });
                         location.replace("/");
@@ -1146,7 +1169,7 @@ export default function Syncroom({
       try {
         const { room } = await request<{ room: Room }>(
           token ? "join" : "room",
-          token ? { token } : { roomId },
+          { expectedActorId: user.id, ...(token ? { token } : { roomId }) },
         );
         if (token) history.replaceState(null, "", urlFor(room.id));
         setState({ user, room });

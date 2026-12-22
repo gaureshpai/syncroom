@@ -33,7 +33,7 @@ const supabaseClient = await readFile(
   "utf8",
 );
 const yjsGuide = await readFile(
-  new URL("../YJS_SETUP.md", import.meta.url),
+  new URL("../docs/YJS_SETUP.md", import.meta.url),
   "utf8",
 );
 const healthRoute = await readFile(

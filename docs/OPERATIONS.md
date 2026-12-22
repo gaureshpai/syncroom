@@ -1,10 +1,14 @@
 # Running and recovering Syncroom
 
-[Supabase setup and architecture](docs/HOSTED.md) · [Migration and rollback](docs/MIGRATION.md) · [Earlier test results and current commands](docs/VERIFICATION.md)
+> Run browser tests in a disposable checkout. The legacy Playwright server rebuilds `.next` with fixture settings on port 3100. Never serve that build to users. Build separately with the intended environment.
 
-This guide covers the editor with SQLite. The site starts in legacy mode unless you select the editor explicitly. See [site modes](README.md#site-modes) before starting.
+[Supabase setup and architecture](HOSTED.md) · [Migration and rollback](MIGRATION.md) · [Earlier test results and current commands](VERIFICATION.md)
+
+This guide covers the editor with SQLite. The site starts in legacy mode unless you select the editor explicitly. See [site modes](../README.md#site-modes) before starting.
 
 [Quick start](EDITOR.md) · [Technical architecture](ARCHITECTURE.md) · [Test evidence](EDITOR_SYNC.md)
+
+Reload older clients after accounting for pending edits. The current editor binds account actions to the displayed identity. Older clients may omit that check. Export memory-only drafts before reloading or closing a tab.
 
 ## Start a local instance
 
@@ -35,7 +39,7 @@ From another PowerShell window run
 Invoke-RestMethod http://127.0.0.1:3000/api/health
 ```
 
-Expect `service=syncroom`, `status=ok`, `persistence=sqlite` and `transport=http`. This [health check](app/api/health/route.ts) opens the database and reads the rooms table. It cannot confirm that the intended database was selected or that a write will succeed.
+Expect `service=syncroom`, `status=ok`, `persistence=sqlite` and `transport=http`. This [health check](../app/api/health/route.ts) opens the database and reads the rooms table. It cannot confirm that the intended database was selected or that a write will succeed.
 
 For a write check, use a disposable room and two separate browser profiles. Create an editor link in the owner profile and open it in the second profile. Type a different sentence in each, wait for **Saved**, then reload both. Both sentences should remain. Change the second account to viewer and confirm it can read but cannot type.
 
@@ -80,7 +84,7 @@ pnpm test:load
 pnpm test:devices
 ```
 
-The [route test](scripts/editor-smoke.mjs) uses an isolated database. The [room](scripts/room.qnt) and [outbox](scripts/outbox.qnt) models simulate delivery and access changes. The [browser test](scripts/browser.mjs) starts its own production server on a random loopback port and uses a temporary database. Use the matching Chromium, Firefox and WebKit builds from Playwright. Obtain approval for any downloads first. The running app does not need these test dependencies. No global driver, browser paths or copied scripts are required.
+The [route test](../scripts/editor-smoke.mjs) uses an isolated database. The [room](../scripts/room.qnt) and [outbox](../scripts/outbox.qnt) models simulate delivery and access changes. The [browser test](../scripts/browser.mjs) starts its own production server on a random loopback port and uses a temporary database. Use the matching Chromium, Firefox and WebKit builds from Playwright. Obtain approval for any downloads first. The running app does not need these test dependencies. No global driver, browser paths or copied scripts are required.
 
 The integration checks run locally after the build. Each uses new temporary data. The recovery and load scripts print their temporary directory. Synthetic files remain available for diagnosis.
 

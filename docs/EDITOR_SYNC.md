@@ -1,14 +1,14 @@
 # Audit and validation
 
-[Supabase setup and architecture](docs/HOSTED.md) · [Migration and rollback](docs/MIGRATION.md) · [Earlier test results and current commands](docs/VERIFICATION.md)
+[Supabase setup and architecture](HOSTED.md) · [Migration and rollback](MIGRATION.md) · [Earlier test results and current commands](VERIFICATION.md)
 
-This guide covers the editor with SQLite. The site starts in legacy mode unless you select the editor explicitly. See [site modes](README.md#site-modes) before starting.
+This guide covers the editor with SQLite. The site starts in legacy mode unless you select the editor explicitly. See [site modes](../README.md#site-modes) before starting.
 
 [Setup](EDITOR.md) · [Technical architecture](ARCHITECTURE.md) · [Operations and recovery](OPERATIONS.md)
 
 ## Audit
 
-The initial Git revision `8dc64ab` described an educational room sandbox with local tab collaboration, sample presence, comments, activity and a learning map. By `f134f57` the implementation required Supabase authentication, Realtime and Postgres. The setup guide still described magic links while the app had evolved to password sign-in. The previous room provider seeded plain Y.Text from a string and stored titles in a Y.Map. The old smoke script searched source files for expected text. The locally cached origin/audit/01-retire-legacy-api docs/AUDIT.md and docs/ROLLOUT.md describe 35 stacked audit branches, membership, acknowledgements, recovery and coordinated hosted migration. The standalone working tree is based on f134f57. At the follow-up check, the local origin/master reference had advanced to 7867c69. This historical audit predates relocation. The current site preserves the legacy implementation as the default mode. The measurements below and in [prior results](docs/VERIFICATION.md) predate consolidation.
+The initial Git revision `8dc64ab` described an educational room sandbox with local tab collaboration, sample presence, comments, activity and a learning map. By `f134f57` the implementation required Supabase authentication, Realtime and Postgres. The setup guide still described magic links while the app had evolved to password sign-in. The previous room provider seeded plain Y.Text from a string and stored titles in a Y.Map. The old smoke script searched source files for expected text. The locally cached origin/audit/01-retire-legacy-api docs/AUDIT.md and docs/ROLLOUT.md describe 35 stacked audit branches, membership, acknowledgements, recovery and coordinated hosted migration. The standalone working tree is based on f134f57. At the follow-up check, the local origin/master reference had advanced to 7867c69. This historical audit predates relocation. The current site preserves the legacy implementation as the default mode. The measurements below and in [prior results](VERIFICATION.md) predate consolidation.
 
 ## Reproduce
 
@@ -38,7 +38,7 @@ All runs used synthetic accounts, new temporary SQLite files and production Next
 
 ### Backup and restore
 
-The [recovery test](scripts/resilience.mjs) stopped a dedicated [test server](scripts/test-server.mjs), copied the database and any matching sidecar files, then changed the original test room. A second copy made from the backup retained the old title, text, comment and viewer restriction. A viewer write returned 403. New edits on the restored copy survived a restart. Reopening the original showed only its own changes. The backup database SHA-256 digest was unchanged.
+The [recovery test](../scripts/resilience.mjs) stopped a dedicated [test server](../scripts/test-server.mjs), copied the database and any matching sidecar files, then changed the original test room. A second copy made from the backup retained the old title, text, comment and viewer restriction. A viewer write returned 403. New edits on the restored copy survived a restart. Reopening the original showed only its own changes. The backup database SHA-256 digest was unchanged.
 
 A second drill exited the child process immediately after the server acknowledged an edit. The write-ahead log was present and nonempty. Reopening a copy of that file set recovered the acknowledged edit. SQLite integrity and foreign-key checks passed. Replaying the stored updates reproduced the snapshot text and comments. This exercises a process exit with a working OS and disk. It does not simulate removing power or losing the storage device.
 
@@ -63,7 +63,7 @@ The repeat run after the print changes completed 4,224 writes in 120.32 seconds 
 
 ### Browser interoperability
 
-On 22 December 2026 the same production build passed three runs of [scripts/browser.mjs](scripts/browser.mjs). Each ran against a fresh temporary SQLite database and a random loopback port. All browsers ran on one Windows computer.
+On 22 December 2026 the same production build passed three runs of [scripts/browser.mjs](../scripts/browser.mjs). Each ran against a fresh temporary SQLite database and a random loopback port. All browsers ran on one Windows computer.
 
 | Command | Owner | Editor | Viewer | Result |
 | --- | --- | --- | --- | --- |

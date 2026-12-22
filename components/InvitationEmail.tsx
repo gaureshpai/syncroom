@@ -4,9 +4,11 @@ import { useState } from "react";
 export function InvitationEmail({
   link,
   roomId,
+  actorId,
 }: {
   link: string;
   roomId: string;
+  actorId: string;
 }) {
   const [status, setStatus] = useState("");
   if (status) return <p role="status">{status}</p>;
@@ -22,11 +24,14 @@ export function InvitationEmail({
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               action: "emailInvite",
+              expectedActorId: actorId,
               roomId,
               token: new URL(link).searchParams.get("invite"),
             }),
           });
           const result = await response.json();
+          if (response.status === 409)
+            return setStatus("Account changed. Reopen Syncroom.");
           if (response.ok && result.delivery === "accepted")
             return setStatus(
               "Email accepted by the provider. Delivery is not confirmed.",

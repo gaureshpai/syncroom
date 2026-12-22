@@ -67,7 +67,9 @@ export async function POST(request: NextRequest) {
     const input = await parse(request);
     if (process.env.SYNCROOM_BACKEND === "supabase") {
       checkHostedOrigin(request);
-      if (!(await editorAvailable())) return unavailable();
+      // Sign-out must clear cookies even during a database outage.
+      if (input.action !== "logout" && !(await editorAvailable()))
+        return unavailable();
       return hostedPost(request, input);
     }
     if (
@@ -76,6 +78,11 @@ export async function POST(request: NextRequest) {
     )
       throw new RequestError("Invalid backend.", 503);
     const token = request.cookies.get(cookie)?.value ?? "";
+    if (
+      input.expectedActorId !== undefined &&
+      currentUser(token)?.id !== input.expectedActorId
+    )
+      throw new RequestError("Account changed. Reopen Syncroom.", 409);
     if (input.action === "logout") {
       database()
         .prepare("DELETE FROM sessions WHERE digest=?")

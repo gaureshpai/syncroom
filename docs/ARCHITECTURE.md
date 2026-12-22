@@ -1,8 +1,8 @@
 # Syncroom technical architecture
 
-[Supabase setup and architecture](docs/HOSTED.md) · [Migration and rollback](docs/MIGRATION.md) · [Earlier test results and current commands](docs/VERIFICATION.md)
+[Supabase setup and architecture](HOSTED.md) · [Migration and rollback](MIGRATION.md) · [Earlier test results and current commands](VERIFICATION.md)
 
-This guide covers the editor with SQLite. The site starts in legacy mode unless you select the editor explicitly. See [site modes](README.md#site-modes) before starting.
+This guide covers the editor with SQLite. The site starts in legacy mode unless you select the editor explicitly. See [site modes](../README.md#site-modes) before starting.
 
 Everyone opens the same server. Each browser edits its own copy immediately. The server saves accepted changes to disk and sends each browser the changes it lacks. A user can keep writing through a short outage after opening a document.
 
@@ -10,9 +10,9 @@ Everyone opens the same server. Each browser edits its own copy immediately. The
 
 ## Site routing and identity
 
-[The homepage](app/page.tsx) chooses the workspace for each request. [Server configuration](lib/site-mode.ts) leaves legacy traffic on RoomApp unless editor mode is selected. The legacy path uses its existing browser Supabase session, Realtime and trusted room routes. In editor mode the same site serves the editor and the /api/local, /api/files and /api/auth/callback handlers. Legacy room and invitation handlers reject stale requests. Inactive handlers must not serve as alternate write paths.
+[The homepage](../app/page.tsx) chooses the workspace for each request. [Server configuration](../lib/site-mode.ts) leaves legacy traffic on RoomApp unless editor mode is selected. The legacy path uses its existing browser Supabase session, Realtime and trusted room routes. In editor mode the same site serves the editor and the /api/local, /api/files and /api/auth/callback handlers. Legacy room and invitation handlers reject stale requests. Inactive handlers must not serve as alternate write paths.
 
-Hosted editor access requires [the cutover check](lib/cutover.ts) to observe a positive database fence. Startup never imports rows. Users sign in again through the server for a verified Supabase UUID. The migration maps that UUID to membership and converts legacy Y.Text into a new XML document. A recovered old update needs comparison against its original baseline before any manual merge. See [migration](docs/MIGRATION.md) and [device reports](docs/RECONCILIATION.md).
+Hosted editor access requires [the cutover check](../lib/cutover.ts) to observe a positive database fence. Startup never imports rows. Users sign in again through the server for a verified Supabase UUID. The migration maps that UUID to membership and converts legacy Y.Text into a new XML document. A recovered old update needs comparison against its original baseline before any manual merge. See [migration](MIGRATION.md) and [device reports](RECONCILIATION.md).
 
 ## Runtime and ownership
 
@@ -30,12 +30,12 @@ flowchart TD
 
 | Responsibility | Implementation |
 | --- | --- |
-| Load the browser workspace without running the editor during server rendering | [Page](app/page.tsx) and [workspace](components/Syncroom.tsx) |
-| Bind rich text, undo, comments and cursor decorations to Yjs | [Editor](components/Editor.tsx) |
-| Queue edits, exchange document differences and report save status | [Room hook](lib/use-room.ts) |
-| Parse JSON, check origin and authenticate requests | [Request handler](app/api/local/route.ts) and [authentication](lib/server/auth.ts) |
-| Authorize room actions and merge documents | [Room service](lib/server/rooms.ts) |
-| Open SQLite, initialize tables and commit or roll back writes | [Database](lib/server/database.ts) |
+| Load the browser workspace without running the editor during server rendering | [Page](../app/page.tsx) and [workspace](../components/Syncroom.tsx) |
+| Bind rich text, undo, comments and cursor decorations to Yjs | [Editor](../components/Editor.tsx) |
+| Queue edits, exchange document differences and report save status | [Room hook](../lib/use-room.ts) |
+| Parse JSON, check origin and authenticate requests | [Request handler](../app/api/local/route.ts) and [authentication](../lib/server/auth.ts) |
+| Authorize room actions and merge documents | [Room service](../lib/server/rooms.ts) |
+| Open SQLite, initialize tables and commit or roll back writes | [Database](../lib/server/database.ts) |
 
 The running app uses same-origin HTTP polling. The legacy WebSocket server, Supabase schema and Render configuration are outside this path. The browser needs no database credentials.
 

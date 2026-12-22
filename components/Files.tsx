@@ -2,12 +2,15 @@ import { useState, useEffect } from "react";
 
 export function Files({
   roomId,
+  actorId,
   writable,
 }: {
   roomId: string;
+  actorId: string;
   writable: boolean;
 }) {
-  const path = "/api/files?roomId=" + encodeURIComponent(roomId);
+  const path =
+    "/api/files?" + new URLSearchParams({ roomId, expectedActorId: actorId });
   const [keys, setKeys] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);

@@ -11,12 +11,19 @@ const tables = [
 ];
 const v2 = ["rooms", "members", "updates", "invites", "activity"];
 const schema = "syncroom_v2_private";
+// Reject string flags such as "false" before choosing SQL or interpolating values.
+function requireBoolean(name, value) {
+  if (typeof value !== "boolean")
+    throw new TypeError(name + " must be boolean");
+}
+
 function sources(append) {
   return [...tables, ...(append ? ["yjs_updates"] : [])];
 }
 
 // No Auth profiles, password hashes, or invitation tokens leave the database.
 export function inventory(append) {
+  requireBoolean("append", append);
   return `select coalesce(jsonb_agg(jsonb_build_object(
 'id',r.id,'owner',r.created_by,'title',r.title,'snapshot',d.state,
 'members',(select jsonb_agg(jsonb_build_array(m.user_id,m.role) order by m.user_id)
@@ -58,6 +65,8 @@ const fingerprint =
   ")::text,'UTF8'))";
 /** Default to the production host ceiling. Larger documents need a different host. */
 export function plan(rows, append, { commit = false, host = "vercel" } = {}) {
+  requireBoolean("append", append);
+  requireBoolean("commit", commit);
   if (!["vercel", "node"].includes(host)) throw Error("Unknown target host");
   if (!rows.length) throw Error("No legacy rooms");
   const mapped = rows.map((row) => {
@@ -134,6 +143,7 @@ ${commit ? "commit" : "rollback"};`;
 
 // Stop and drain both apps first. Never discard diverging v2 history.
 export function rollback(append) {
+  requireBoolean("append", append);
   return `${locks(append)}
 set local timezone='UTC';
 do $$ begin if not exists(select from legacy_map) or exists(select from legacy_map where baseline is distinct from ${fingerprint}) then raise exception 'Target changed. Reconcile before rollback.'; end if; end $$;
