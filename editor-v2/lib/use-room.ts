@@ -142,6 +142,20 @@ export function useRoom(
         if (!active) return;
         if (!res.ok) {
           if (res.status >= 500 || res.status === 429) throw Error();
+          // A retry destroys this Y.Doc. Where storage failed, it is the
+          // only surviving copy. Freeze it for export without sending again.
+          if (!durable && pending.length) {
+            writable = false;
+            patch({
+              role: "viewer",
+              peers: [],
+              status: "Not saved · local draft",
+              error:
+                "Sync stopped. These edits are only in this tab. Download a copy before leaving.",
+            });
+            active = false;
+            return;
+          }
           if (res.status === 403 && sent) {
             active = false;
             retry((n) => n + 1);

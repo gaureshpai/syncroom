@@ -266,6 +266,79 @@ test("previous account's offline edits stay private until that account returns",
   await expect(page.locator(editor)).toHaveText("pending draft");
 });
 
+/** A disconnected HTTP response does not prove a request never reached
+ * PostgreSQL or SQLite. Fence the writer before creating an unsent draft. */
+async function disconnectWriter(page) {
+  const block = (route) => route.abort("internetdisconnected");
+  await page.route("**/api/local", block);
+  await page.context().setOffline(true);
+  return async () => {
+    await page.unroute("**/api/local", block);
+    await page.context().setOffline(false);
+  };
+}
+
+async function setRole(owner, member, role) {
+  const select = owner.getByLabel("Access for " + member);
+  const committed = owner.waitForResponse(
+    (response) =>
+      response.url() === base + "/api/local" &&
+      response.request().method() === "POST" &&
+      response.request().postDataJSON()?.action === "access" &&
+      response.request().postDataJSON()?.role === role,
+  );
+  await select.selectOption(role);
+  expect((await committed).ok()).toBe(true);
+  await expect(select).toHaveValue(role);
+}
+
+test("storage failure and downgrade keep an exportable offline draft", async ({
+  page,
+  browser,
+}) => {
+  const owner = await account(await browser.newPage(), "draftowner");
+  await account(page, "draftwriter");
+  await create(owner, "Quota");
+  await invite(owner, page, "editor");
+  await page.evaluate(() => {
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith("syncroom:outbox:"))
+        throw new DOMException("Full", "QuotaExceededError");
+      return original.call(this, key, value);
+    };
+  });
+  const reconnect = await disconnectWriter(page);
+  await insert(page, "Memory only");
+  await expect(page.getByRole("status")).toContainText(
+    "Offline · keep tab open",
+  );
+  await button(owner, "Share").click();
+  await setRole(owner, "draftwriter", "viewer");
+  await reconnect();
+  await expect(page.getByRole("status")).toContainText(
+    "Not saved · local draft",
+  );
+  await expect(page.locator(editor)).toHaveAttribute(
+    "contenteditable",
+    "false",
+  );
+  await expect(page.locator(editor)).toHaveText("Memory only");
+  const download = page.waitForEvent("download");
+  await page.getByLabel("Download", { exact: true }).selectOption("txt");
+  const stream = await (await download).createReadStream();
+  const chunks = [];
+  for await (const chunk of stream) chunks.push(chunk);
+  expect(Buffer.concat(chunks).toString()).toBe("Memory only");
+  await expect(owner.locator(editor)).toHaveText("");
+  expect(
+    await page.evaluate(
+      () =>
+        !window.dispatchEvent(new Event("beforeunload", { cancelable: true })),
+    ),
+  ).toBe(true);
+});
+
 test("regaining edit access replays valid slots and retains damaged ones", async ({
   page,
   browser,
@@ -275,7 +348,7 @@ test("regaining edit access replays valid slots and retains damaged ones", async
   await create(owner, "Damaged queue");
   await invite(owner, page, "editor");
   const url = page.url();
-  await page.context().setOffline(true);
+  const reconnect = await disconnectWriter(page);
   await insert(page, "first");
   await insert(page, " second");
   await expect(page.getByRole("status")).toContainText("Offline");
@@ -289,16 +362,15 @@ test("regaining edit access replays valid slots and retains damaged ones", async
   });
   await page.goto("about:blank");
   await button(owner, "Share").click();
-  const role = owner.getByLabel("Access for recoverer");
-  await role.selectOption("viewer");
-  await expect(role).toHaveValue("viewer");
-  await page.context().setOffline(false);
+  await setRole(owner, "recoverer", "viewer");
+  await expect(owner.locator(editor)).toHaveText("");
+  await reconnect();
   await page.goto(base);
   await expect(page.getByText(/Pending local edits in 1/)).toBeVisible();
   await page.goto(url);
   await expect(page.getByRole("status")).toContainText("View only");
   await expect(page.locator(editor)).toHaveText("");
-  await role.selectOption("editor");
+  await setRole(owner, "recoverer", "editor");
   await expect(page.getByRole("status")).toContainText("Check local edits");
   await expect(
     page.getByRole("alert").filter({ hasText: "could not be recovered" }),

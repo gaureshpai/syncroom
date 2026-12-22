@@ -54,7 +54,9 @@ const fingerprint =
     )
     .join(",") +
   ")::text,'UTF8'))";
-export function plan(rows, append, { commit = false } = {}) {
+/** Default to the production host ceiling. Larger documents need a different host. */
+export function plan(rows, append, { commit = false, host = "vercel" } = {}) {
+  if (!["vercel", "node"].includes(host)) throw Error("Unknown target host");
   if (!rows.length) throw Error("No legacy rooms");
   const mapped = rows.map((row) => {
     const { id, owner, members, snapshot, updates } = row;
@@ -70,6 +72,11 @@ export function plan(rows, append, { commit = false } = {}) {
       throw Error("Missing history. Confirm empty rooms separately.");
     const title = legacyTitle(snapshot, updates) ?? row.title;
     if (!title.trim() || [...title].length > 120) throw Error("Review title");
+    const state = convertLegacy(snapshot, updates);
+    if (host === "vercel" && Buffer.from(state, "base64").length > 3_000_000)
+      throw Error(
+        "Converted document exceeds the Vercel room limit. Preserve the original and review hosting.",
+      );
     return {
       source: id,
       target: createHash("sha256")
@@ -77,12 +84,20 @@ export function plan(rows, append, { commit = false } = {}) {
         .digest("hex")
         .slice(0, 12),
       title,
-      state: convertLegacy(snapshot, updates),
+      state,
     };
   });
   return `${locks(append)}
 set local timezone='UTC';
 do $$ begin
+ -- The room-driven inventory cannot see unattached history. Check under
+ -- the same exclusive locks before creating a map or fencing any writers.
+ if exists(select from public.yjs_documents d where not exists(select from public.rooms r where r.id=d.room))
+ ${append ? "or exists(select from public.yjs_updates u where not exists(select from public.rooms r where r.id=u.room))" : ""}
+ then raise exception 'Orphaned legacy history. Reconcile before cutover.'; end if;
+ if exists(select from public.room_members m left join auth.users u on u.id=m.user_id
+    where u.id is null or u.email_confirmed_at is null or nullif(btrim(u.email),'') is null)
+ then raise exception 'Legacy member cannot sign in. Review Auth before cutover.'; end if;
  if (${inventory(append)}) is distinct from ${json(rows)} then raise exception 'Source changed. Replan.'; end if;
  if exists(select from rooms) then raise exception 'Target already populated'; end if;
 end $$;

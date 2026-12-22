@@ -63,6 +63,30 @@ async function rehearsal(append) {
   );
   await untouched();
   const apply = plan(rows, append, { commit: true });
+  // Each injected fault is rolled back by PostgreSQL when the planner aborts.
+  const rejectFault = (fault, reason) =>
+    assert.rejects(sql(apply.replace("begin;", "begin; " + fault)), reason);
+  await rejectFault(
+    "insert into public.yjs_documents values('orphan','AA==');",
+    /Orphaned legacy history/,
+  );
+  if (append)
+    await rejectFault(
+      "insert into public.yjs_updates values(2,'orphan','AA==');",
+      /Orphaned legacy history/,
+    );
+  await rejectFault(
+    `update auth.users set email_confirmed_at=null where id='${editor}';`,
+    /Legacy member cannot sign in/,
+  );
+  await untouched();
+  if (!append) {
+    const large = new Y.Doc();
+    large.getText("document").insert(0, "x".repeat(3_000_001));
+    const oversized = [{ ...rows[0], snapshot: encode(large) }];
+    assert.throws(() => plan(oversized, false), /Vercel room limit/);
+    assert.doesNotThrow(() => plan(oversized, false, { host: "node" }));
+  }
   await assert.rejects(
     sql(
       apply.replace(

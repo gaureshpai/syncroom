@@ -1,6 +1,6 @@
 # Syncroom integrated verification
 
-The review branch keeps the deployed root app separate. The root smoke script passed 20 checks. Root Biome lint and format passed on the LF Git archive (87 and 85 files). A raw Windows checkout had line-ending differences. No bulk format was applied. Five dependency-free legacy suites passed 19 tests on health, text exports, retired endpoints, search and room presentation. The full parent install, build, integration suites and remote workflow remain unverified. To repeat this subset from the repository root on Node 24 with the candidate dependencies installed, run
+The review branch keeps the deployed root app separate. The root smoke script passed 20 checks. Root Biome lint and format passed on the LF Git archive (87 and 85 files). A raw Windows checkout had line-ending differences. No bulk format was applied. Five dependency-free legacy suites passed 19 tests on health, text exports, retired endpoints, search and room presentation. These local checks are a subset. GitHub Actions runs the full root workflow separately on pull requests. To repeat this subset from the repository root on Node 24 with the candidate dependencies installed, run
 
 ```powershell
 node scripts/smoke-test.mjs
@@ -36,7 +36,7 @@ pnpm test:hosted
 pnpm test:docker
 ```
 
-The installed desktop suite requires Windows, interactive desktop access and installed Chrome, Edge and Brave. The browser tests use Playwright from the project. The nine E2E cases run with one Chromium worker, zero retries, 90 seconds per case and 15 seconds per assertion. The server uses loopback. Leave SYNCROOM_TEST_URL unset when running manually. Test artifacts can contain synthetic account information.
+The installed desktop suite requires Windows, interactive desktop access and installed Chrome, Edge and Brave. The browser tests use Playwright from the project. The E2E cases run with one Chromium worker, zero retries, 90 seconds per case and 15 seconds per assertion. The server uses loopback. Leave SYNCROOM_TEST_URL unset when running manually. Test artifacts can contain synthetic account information.
 
 Docker requires local images. The one-time dependency image recipe is `docker build --no-cache -f Dockerfile.dependencies -t syncroom-test-deps:node24 .`. It requires approved official Node and pnpm downloads and package registry access. The final runner uses --no-cache for the app build, checks dependency declarations, lockfile and workspace against the prebuilt local Linux dependency layer, and disables networking. It does not reinstall dependencies. Rebuild the dependency layer on lockfile changes. Dockerfile.test receives allowlisted source, runs check, test and build, then runs as node with an anonymous data volume and no network. A temporary host loopback relay via docker exec drives the browser. PostgreSQL fixtures use postgres:16 with pull disabled, no network, no published ports or bind mounts, and isolated trust authentication. Browser and mock gateway processes run on host loopback. This is not a full Supabase stack.
 
@@ -86,6 +86,14 @@ Expected and observed **exit 1**, with a violation of legacyInvariant. An acknow
 
 No real Google consent, confirmation email, hosted API, live Storage policy, provider failover, production backup or live migration was tested. See [hosted approvals](HOSTED.md) and [cutover rehearsal](MIGRATION.md).
 
+## PR follow-up
+
+Codex identified a failed-storage downgrade path. The added browser test makes outbox writes throw QuotaExceededError, edits offline, demotes the writer and reconnects. It verifies read-only status, exact downloaded draft text, an unchanged owner document and an active unload guard. This protects an open tab. It cannot recover memory after tab closure. CodeRabbit supplied a walkthrough on the free plan with no inline fixes.
+
+The migration tests now reject unattached snapshots and updates, unconfirmed member accounts and converted documents over the default Vercel limit. Both legacy fixture layouts passed the added checks. No production rows or credentials were used. On PR head 89467cd the parent GitHub Actions workflow passed 112 regression tests and 62 browser cases. The subsequent local ten-case host and Docker suites passed, including the quota test. Docker also verified a fresh login and the persisted document after restart. The original nine-case results in the table predate that change.
+
+On GitHub's Linux Docker run at 89467cd, the viewer already saw draft text before edit access was restored (8/9 passed). Offline emulation alone did not establish an unsent update or a committed downgrade. Both downgrade tests now intercept the writer's API requests before typing and await the owner's successful role response before reconnecting. The server copy must remain unchanged while the writer lacks permission. These controlled scenarios are separate from the mixed-browser reconnect and post-commit response-loss tests.
+
 ## Five reviews of the relocated branch
 
 | Review | Finding and response |
@@ -93,7 +101,7 @@ No real Google consent, confirmation email, hosted API, live Storage policy, pro
 | Security and Auth | Failed password attempts now throttle in PostgreSQL before acquiring the room writer lock. A password login cancels stale PKCE cookies. Failed remote revocation still closes the local session with a warning. A successful standalone invite redemption spends the link even for an existing editor. |
 | Code quality | A corrupt browser slot stopped replay of later records but could be deleted on acknowledgement. Only successfully applied slots now join the acknowledgement batch. Damaged slots remain visible. Restored editor permissions trigger recovery without a reload. |
 | Durability and migration | Checked outbox ordering, CAS, rollback, retry and controlled process death. Browser eviction, power failure and missing old devices remain unverified. Added an HTTP test across conversion, role checks and a post-restart write. |
-| Tests, CI and Docker | Added an editor-v2 workflow, raised the Node minimum for registerHooks, check the dependency image against the lockfile and workspace hashes, separate Docker output, and fail hosted browser checks on page exceptions. CI itself has not run remotely. |
+| Tests, CI and Docker | Added an editor-v2 workflow, raised the Node minimum for registerHooks, check the dependency image against the lockfile and workspace hashes, separate Docker output, and fail hosted browser checks on page exceptions. The first candidate CI run read the root pnpm pin and stopped during setup. The workflow now explicitly selects editor-v2/package.json. |
 | Release and documentation | Separated root and candidate environment names, health semantics, preview risks and domain gates. The cutover checklist now requires device and origin reconciliation before redirecting. |
 
 ## Independent review and follow-up
