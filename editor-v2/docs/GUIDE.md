@@ -19,6 +19,7 @@ The [40-second walkthrough](Syncroom-demo.webm) shows the candidate running loca
 | Saving or reconnecting | Leave the tab open. Check the connection and the other editor's status. |
 | Offline · changes on this device | The browser queued changes for this account and room. Return using the same profile and origin. Do not clear site data. |
 | Keep tab open | Browser storage could not retain everything. Copy the text now. |
+| View only · Local edits pending | You see the current shared copy. Your unsent changes remain in this profile. Keep it intact and contact the owner. When edit access returns, verify that the changes appear once in a second session. |
 | Not saved · local draft | Storage failed and the server rejected the changes. Sync has stopped. Keep this tab open, use Download, verify the file, then reconcile with an authorized editor. Reloading loses the memory-only copy. |
 | Not saved | The host rejected the size. Preserve a local copy before closing. Reopen on a compatible host or recover the queued changes with the operator. |
 

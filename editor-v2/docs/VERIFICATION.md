@@ -94,6 +94,31 @@ The migration tests now reject unattached snapshots and updates, unconfirmed mem
 
 On GitHub's Linux Docker run at 89467cd, the viewer already saw draft text before edit access was restored (8/9 passed). Offline emulation alone did not establish an unsent update or a committed downgrade. Both downgrade tests now intercept the writer's API requests before typing and await the owner's successful role response before reconnecting. The server copy must remain unchanged while the writer lacks permission. These controlled scenarios are separate from the mixed-browser reconnect and post-commit response-loss tests.
 
+## In-flight write investigation
+
+The failed Linux trace showed text already visible to a viewer. It did not capture server acceptance time. Text visible after a downgrade is valid if the update committed earlier. The evidence cannot distinguish a lost acknowledgement from a request that never reached the server. The original cause remains unconfirmed.
+
+From the built editor-v2 directory run these checks in sequence with installed dependencies and isolated local images.
+
+```powershell
+pnpm exec playwright test --config=playwright.config.mjs --grep "in-flight downgrade|regaining edit access|storage failure"
+pnpm test:hosted
+pnpm test:docker
+```
+
+The browser cases log monotonic milliseconds for the submitted request, forwarding, server response, access change and response delivery. These are bounds on SQLite commit time, not database timestamps. The route responds after COMMIT. The accepted case holds the real HTTP 200 response while the owner downgrades. The rejected case holds the outgoing request until the access change succeeds, then forwards it and expects 403. Both compare the owner's copy and the viewer's read-only text across reload. Only the rejected case retains queued edits. Regrant must drain the queue and show exactly one copy after reload.
+
+The hosted fixture independently pauses an editor request between the initial authorized read and the PostgreSQL commit, or after the SQL transaction and before its response. The gateway logs SQL start and finish, access change start and confirmation and SQL status on its own monotonic clock. A pre-downgrade commit must add one history row. A post-downgrade commit must add none. Owner and viewer must agree in either case. No production traffic or server hooks are needed.
+
+Local focused run, four of four passed. Each row below uses milliseconds relative to the start of that case. The hosted timings are from a separate run against disposable PostgreSQL.
+
+| Case | Observed order and result |
+| --- | --- |
+| Browser, early commit | Response at +39.7 ms, downgrade confirmed at +99.5 ms, 200 released at +933.1 ms. Shared text visible and queue empty. |
+| Browser, late request | Downgrade confirmed at +58.1 ms, forwarded at +72.7 ms, 403 at +91.9 ms. Draft recovered after regrant. |
+| Hosted, early commit | SQL completed at +263.4 ms, role change confirmed at +579.6 ms. 200 and one new history entry. |
+| Hosted, late commit | Role change confirmed at +431.8 ms before SQL started. 403 at +892.0 ms with no additional entry. |
+
 ## Five reviews of the relocated branch
 
 | Review | Finding and response |

@@ -292,6 +292,112 @@ async function setRole(owner, member, role) {
   await expect(select).toHaveValue(role);
 }
 
+// Hold either side of the real HTTP transaction. A success response is
+// generated after SQLite COMMIT. Its arrival in the editor may be much later.
+for (const accepted of [true, false]) {
+  test(`in-flight downgrade: ${accepted ? "commit before role change, delay acknowledgement" : "role change before write, preserve draft"}`, async ({
+    page,
+    browser,
+  }) => {
+    const owner = await account(
+      await browser.newPage(),
+      accepted ? "earlyowner" : "lateowner",
+    );
+    const member = accepted ? "earlywriter" : "latewriter";
+    await account(page, member);
+    await create(owner, "In flight");
+    await invite(owner, page, "editor");
+    await button(owner, "Share").click();
+    const draft = accepted ? "Already committed" : "Still pending";
+    const serverText = accepted ? draft : "";
+    const held = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const finished = Promise.withResolvers();
+    const times = {};
+    let captured = false;
+    await page.route("**/api/local", async (route) => {
+      const payload = route.request().postDataJSON();
+      if (captured || payload.action !== "sync" || !payload.update)
+        return route.continue();
+      captured = true;
+      try {
+        times.clientSent = performance.now();
+        if (!accepted) {
+          held.resolve();
+          await release.promise;
+        }
+        times.forwarded = performance.now();
+        const response = await route.fetch();
+        times.serverResponded = performance.now();
+        if (accepted) {
+          held.resolve();
+          await release.promise;
+        }
+        times.delivered = performance.now();
+        await route.fulfill({ response });
+        finished.resolve(response.status());
+      } catch (error) {
+        held.reject(error);
+        finished.reject(error);
+      }
+    });
+    await insert(page, draft);
+    try {
+      await held.promise;
+      times.downgradeStarted = performance.now();
+      await setRole(owner, member, "viewer");
+      times.downgradeConfirmed = performance.now();
+      await expect(owner.locator(editor)).toHaveText(serverText);
+    } finally {
+      release.resolve();
+    }
+    const status = await finished.promise;
+    console.log(
+      "in-flight HTTP boundaries (monotonic ms)",
+      JSON.stringify({ ...times, status }),
+    );
+    expect(status).toBe(accepted ? 200 : 403);
+    expect(times.clientSent).toBeLessThanOrEqual(times.downgradeStarted);
+    expect(times.delivered).toBeGreaterThanOrEqual(times.downgradeConfirmed);
+    if (accepted)
+      expect(times.serverResponded).toBeLessThanOrEqual(times.downgradeStarted);
+    else
+      expect(times.forwarded).toBeGreaterThanOrEqual(times.downgradeConfirmed);
+    const verifyViewer = async () => {
+      await expect(page.getByRole("status")).toContainText(
+        accepted ? "View only · Saved" : "View only · Local edits pending",
+      );
+      await expect(page.locator(editor)).toHaveAttribute(
+        "contenteditable",
+        "false",
+      );
+      await expect(page.locator(editor)).toHaveText(serverText);
+      expect(
+        await page.evaluate(() =>
+          Object.keys(localStorage).some((k) =>
+            k.startsWith("syncroom:outbox:"),
+          ),
+        ),
+      ).toBe(!accepted);
+    };
+    await verifyViewer();
+    await page.reload();
+    await verifyViewer();
+    await expect(owner.locator(editor)).toHaveText(serverText);
+    await setRole(owner, member, "editor");
+    await expect(page.locator(editor)).toBeEditable();
+    await expect(owner.locator(editor)).toHaveText(draft);
+    await saved(page);
+    await page.reload();
+    await expect(page.locator(editor)).toHaveText(draft);
+    expect(
+      await page.evaluate(() =>
+        Object.keys(localStorage).some((k) => k.startsWith("syncroom:outbox:")),
+      ),
+    ).toBe(false);
+  });
+}
+
 test("storage failure and downgrade keep an exportable offline draft", async ({
   page,
   browser,

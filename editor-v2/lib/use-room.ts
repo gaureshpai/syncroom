@@ -52,6 +52,18 @@ export function useRoom(
     let durable = true;
     const recovered: string[] = [];
     let recoveryWarning = "";
+    let viewerDraft = "";
+    // A viewer must see the authorized server copy, never a recovered draft.
+    // Still surface any queued records so "Saved" cannot hide pending work.
+    function inspectViewerDraft() {
+      try {
+        return Object.keys(localStorage).some((id) => id.startsWith(key))
+          ? "Local edits pending"
+          : "";
+      } catch {
+        return "Check local edits";
+      }
+    }
     // Acknowledgement removes exactly the slots included in this request.
     // A damaged slot must neither block later edits nor be silently discarded.
     function recover() {
@@ -182,7 +194,12 @@ export function useRoom(
           } catch {}
         }
         // This also covers a viewer regaining edit access without reloading.
-        if (writable && !wasWritable) recover();
+        if (writable && !wasWritable) {
+          viewerDraft = "";
+          recover();
+        }
+        if (!writable && (!ready || wasWritable))
+          viewerDraft = inspectViewerDraft();
         ready = true;
         patch({
           doc,
@@ -195,7 +212,7 @@ export function useRoom(
               : "Keep tab open · storage full"
             : recoveryWarning
               ? "Check local edits"
-              : "Saved",
+              : viewerDraft || "Saved",
         });
         if (pending.length) delay = 20;
       } catch {

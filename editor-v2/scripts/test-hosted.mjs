@@ -218,11 +218,25 @@ function gateway() {
         if (pending.size === 2) release();
         await gate;
       }
+      // Pause an actual Next request after sync has authorized its initial read.
+      // PostgreSQL still decides the result under the room lock.
+      const probe =
+        input.action === "commit" && actor === editor ? stats.probe : undefined;
+      if (probe) {
+        probe.events.entered = performance.now();
+        if (!probe.acceptFirst) await probe.pause();
+        probe.events.sqlStarted = performance.now();
+      }
       const result = JSON.parse(
         await sql(
           "set role service_role;select " + rpcQuery(actor, input) + ";",
         ),
       );
+      if (probe) {
+        probe.events.sqlFinished = performance.now();
+        probe.events.sqlStatus = result.status ?? 200;
+        if (probe.acceptFirst) await probe.pause();
+      }
       if (result.status === 409) stats.conflicts++;
       if (input.action === "commit" && !result.error) {
         stats.commits++;
@@ -459,6 +473,7 @@ async function verify() {
     console.log(
       "PASS legacy owner, editor, nonmember, title, converted content and new write through hosted routes",
     );
+    await verifyInFlight(restarted.request, stats, roomId, A, B);
     await browserFlow(restarted.site, stats);
   } finally {
     release();
@@ -470,6 +485,81 @@ async function verify() {
 
 if (process.argv[2] === "serve" && process.send) await serveNext();
 else await withDatabase(verify);
+/** Bound both orders by completed SQL calls, independently of browser delivery. */
+async function verifyInFlight(request, stats, roomId, A, B) {
+  for (const acceptFirst of [true, false]) {
+    const read = async () =>
+      merge(new Y.Doc(), await request(owner, "sync", A));
+    const count = () =>
+      sql(
+        `select count(*) from syncroom_v2_private.updates where room_id='${roomId}';`,
+      );
+    const beforeCount = Number(await count());
+    const doc = await read();
+    const prior = doc.getXmlFragment("content").toString();
+    const update = batch(doc, acceptFirst ? "accepted" : "rejected");
+    const held = Promise.withResolvers(),
+      resume = Promise.withResolvers();
+    const events = {};
+    stats.probe = {
+      acceptFirst,
+      events,
+      pause: () => {
+        held.resolve();
+        return resume.promise;
+      },
+    };
+    const write = request(
+      editor,
+      "sync",
+      { ...B, ...update },
+      acceptFirst ? 200 : 403,
+    );
+    try {
+      await Promise.race([
+        held.promise,
+        write.then(() => {
+          throw Error("Commit barrier bypassed");
+        }),
+      ]);
+      events.accessStarted = performance.now();
+      await request(owner, "access", {
+        roomId,
+        userId: editor,
+        role: "viewer",
+      });
+      events.accessCommitted = performance.now();
+    } finally {
+      stats.probe = undefined;
+      resume.resolve();
+    }
+    await write;
+    console.log(
+      "Hosted commit boundaries (monotonic ms)",
+      JSON.stringify(events),
+    );
+    assert.ok(events.entered <= events.accessStarted);
+    assert.equal(events.sqlStatus, acceptFirst ? 200 : 403);
+    assert.ok(
+      acceptFirst
+        ? events.sqlFinished <= events.accessStarted
+        : events.sqlStarted >= events.accessCommitted,
+    );
+    assert.equal(Number(await count()), beforeCount + Number(acceptFirst));
+    const viewer = await request(editor, "sync", B);
+    assert.equal(viewer.role, "viewer");
+    const expected = acceptFirst
+      ? doc.getXmlFragment("content").toString()
+      : prior;
+    assert.equal(
+      merge(new Y.Doc(), viewer).getXmlFragment("content").toString(),
+      expected,
+    );
+    assert.equal((await read()).getXmlFragment("content").toString(), expected);
+    await request(owner, "access", { roomId, userId: editor, role: "editor" });
+  }
+}
+
 async function browserFlow(site, stats) {
   const { chromium } = await import("playwright");
   const browser = await chromium.launch();
