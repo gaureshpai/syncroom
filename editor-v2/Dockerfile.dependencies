@@ -1,7 +1,0 @@
-FROM node:24-bookworm-slim AS dependencies
-ENV NEXT_TELEMETRY_DISABLED=1 npm_config_audit=false npm_config_fund=false
-WORKDIR /app
-RUN npm install --global --ignore-scripts pnpm@11.9.0
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-ENV pnpm_config_fetch_timeout=1200000
-RUN pnpm install

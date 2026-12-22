@@ -4,12 +4,13 @@
     "includes": [
       "**",
       "!**/.next",
+      "!**/.syncroom-test-*",
       "!**/node_modules",
       "!**/output",
+      "!**/next-env.d.ts",
       "!**/playwright-report",
       "!**/test-results",
-      "!**/sync-server/data",
-      "!!editor-v2"
+      "!**/sync-server/data"
     ]
   },
   "formatter": {

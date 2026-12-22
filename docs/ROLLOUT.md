@@ -1,4 +1,6 @@
-# Syncroom rollout runbook
+# Legacy mode rollout runbook
+
+These instructions apply to the existing Y.Text workspace. See [release gates](RELEASE.md) for the integrated editor and [migration](MIGRATION.md) before switching.
 
 This runbook describes manual deployment prerequisites. It is not evidence that the hosted database, Auth settings or Realtime policies have already been verified. The release report records the actual checks performed. Do not paste credentials into GitHub, logs or email.
 
@@ -18,7 +20,7 @@ Migration 003 removes old `yjs_documents` insert/update policies. Older clients 
 4. Check out the reviewed release head and use Node 24 and pnpm 11.25.0:
 
 ```bash
-pnpm install --frozen-lockfile
+pnpm install
 pnpm check
 pnpm lint
 pnpm format:check

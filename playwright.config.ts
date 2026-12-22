@@ -7,6 +7,7 @@ export default defineConfig({
   workers: 1,
   reporter: [["list"], ["html", { open: "never" }]],
   use: {
+    launchOptions: { executablePath: process.env.SYNCROOM_TEST_CHROMIUM },
     baseURL: "http://127.0.0.1:3100",
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
@@ -17,6 +18,8 @@ export default defineConfig({
     timeout: 120000,
     reuseExistingServer: false,
     env: {
+      SYNCROOM_SITE_MODE: "legacy",
+      SYNCROOM_CUTOVER: "",
       NEXT_PUBLIC_SUPABASE_URL: "http://127.0.0.1:54321",
       NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "test-public-key",
       NEXT_PUBLIC_SUPABASE_ANON_KEY: "",

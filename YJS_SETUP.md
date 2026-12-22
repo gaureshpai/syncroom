@@ -1,5 +1,7 @@
 # Free Yjs, CRDT, WebSocket, and persistence setup
 
+This document covers legacy mode. For the integrated word editor see [site modes](README.md#site-modes) and [editor architecture](ARCHITECTURE.md).
+
 Syncroom uses Supabase as the free hosted WebSocket and persistence layer. The
 `@supabase-labs/y-supabase` provider uses Supabase Realtime broadcasts for live
 Yjs updates. The authenticated server validates and appends immutable Yjs deltas

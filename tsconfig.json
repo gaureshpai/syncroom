@@ -26,5 +26,5 @@
     "**/*.tsx",
     ".next/dev/types/**/*.ts"
   ],
-  "exclude": ["node_modules", "editor-v2"]
+  "exclude": ["node_modules"]
 }
