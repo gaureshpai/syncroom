@@ -5,7 +5,7 @@
 ## Installation
 
 1. Back up the target project. Use the Supabase SQL editor as the database owner and run the complete SQL file as one transaction. Supabase Auth, the standard Supabase API roles, and the public Data API schema are required. The installer enables pgcrypto when absent and leaves an existing installation in its current schema.
-2. Keep `syncroom_v2_private` out of the Data API's exposed schemas. Leave RLS enabled on all seven application tables. The service role needs execute permission on `public.syncroom_v2(uuid,jsonb)` only. The SQL grants this explicitly and revokes execution from anonymous and authenticated browser roles.
+2. Keep `syncroom_v2_private` out of the Data API's exposed schemas. Leave RLS enabled on all eight application tables. The service role needs execute permission on `public.syncroom_v2(uuid,jsonb)` only. The SQL grants this explicitly and revokes execution from anonymous and authenticated browser roles.
 3. Configure `SYNCROOM_SUPABASE_SECRET_KEY` exclusively on the Next.js server. Restrict access to that credential. It authorizes privileged operations across the Supabase project. Keep it out of browser bundles, public environment variables, logs and client errors.
 4. In the SQL editor, verify the installation. Expect an object with `ok` set to true, then `false`, `false`, `true` in the three privilege columns.
 

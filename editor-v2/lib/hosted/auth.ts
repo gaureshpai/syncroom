@@ -65,7 +65,7 @@ async function auth(
 ): Promise<AuthResult> {
   const { base, key } = settings();
   const response = await fetch(base + path, {
-    method: body ? "POST" : "GET",
+    method: body ? (path === "/user" ? "PUT" : "POST") : "GET",
     headers: {
       apikey: key,
       "Content-Type": "application/json",
@@ -89,6 +89,17 @@ async function auth(
     throw new HostedAuthError(
       "Too many requests. Please wait and try again.",
       429,
+    );
+  if (path.startsWith("/recover?") && response.status < 500) {
+    // Return the same result for unknown and registered addresses.
+    if (data.error_code === "user_not_found") return {};
+    throw new HostedAuthError(
+      "Could not request a password reset. Try again later.",
+    );
+  }
+  if (path === "/user" && body && [400, 422].includes(response.status))
+    throw new HostedAuthError(
+      "Choose a different, stronger password and try again.",
     );
   if (data.error_code === "email_not_confirmed")
     throw new HostedAuthError("Verify your email before signing in.", 403);
@@ -177,6 +188,7 @@ function clearSession(store: Jar) {
 function clearPendingSignIn(store: Jar) {
   store.clear("pkce");
   store.clear("return");
+  store.clear("recovery");
 }
 
 // Coalesce concurrent polls while Supabase rotates a refresh token.
@@ -245,8 +257,12 @@ function destination(next: unknown) {
   return url;
 }
 
-function pkce(store: Jar, next: unknown) {
-  const verifier = randomBytes(48).toString("base64url");
+function pkce(store: Jar, next: unknown, recovery = false) {
+  // Bind the purpose into the challenged bytes. The callback URL cannot
+  // switch an email recovery into a normal sign-in or vice versa.
+  const verifier =
+    (recovery ? "recover." : "") + randomBytes(48).toString("base64url");
+  store.clear("recovery");
   store.set("pkce", verifier, 3600);
   store.set("return", destination(next).search, 3600);
   return {
@@ -256,12 +272,20 @@ function pkce(store: Jar, next: unknown) {
 }
 
 export async function hostedAuth(
-  _request: NextRequest,
+  request: NextRequest,
   input: Input,
 ): Promise<NextResponse | null> {
   const action = input.action;
   if (
-    !["session", "signup", "login", "logout", "google"].includes(String(action))
+    ![
+      "session",
+      "signup",
+      "login",
+      "logout",
+      "google",
+      "recover",
+      "resetPassword",
+    ].includes(String(action))
   )
     return null;
   const { base, callback } = settings();
@@ -271,6 +295,8 @@ export async function hostedAuth(
       { backend: "supabase", ...body },
       { headers: { "Cache-Control": "private, no-store" } },
     );
+  if (action === "session" && store.read("recovery"))
+    return json({ user: null, recovery: true });
   if (action === "session")
     return json({ user: (await session(store))?.user ?? null });
   if (action === "logout") {
@@ -301,8 +327,48 @@ export async function hostedAuth(
   }
   const email = typeof input.email === "string" ? input.email.trim() : "";
   const password = input.password;
+  if (
+    (action === "recover" || action === "resetPassword") &&
+    request.headers.get("origin") !== settings().site
+  )
+    throw new HostedAuthError("Invalid origin.", 403);
+  if (action === "resetPassword") {
+    const token = store.read("recovery");
+    if (!token)
+      throw new HostedAuthError("Request a new password reset link.", 401);
+    if (
+      typeof password !== "string" ||
+      password.length < 8 ||
+      password.length > 256
+    )
+      throw new HostedAuthError("Enter a password with 8 to 256 characters.");
+    try {
+      await auth("/user", { password }, token);
+    } catch (error) {
+      if (error instanceof HostedAuthError && error.status === 401) {
+        store.clear("recovery");
+        throw new HostedAuthError(
+          "This link expired. Request a new password reset link.",
+          401,
+        );
+      }
+      throw error;
+    }
+    store.clear("recovery");
+    // The password has already changed. A logout outage must not prompt
+    // the user to submit the new password a second time.
+    await auth("/logout?scope=local", {}, token).catch(() => {});
+    return json({ user: null });
+  }
   if (!/^\S+@\S+\.\S+$/.test(email) || email.length > 254)
     throw new HostedAuthError("Enter a valid email.");
+  if (action === "recover") {
+    await auth("/recover?redirect_to=" + encodeURIComponent(callback), {
+      email,
+      ...pkce(store, undefined, true),
+    });
+    return json({ user: null });
+  }
   if (
     typeof password !== "string" ||
     !password ||
@@ -356,8 +422,26 @@ export async function hostedCallback(request: NextRequest) {
       auth_code: code,
       code_verifier: verifier,
     });
-    save(store, result);
-    clearPendingSignIn(store);
+    if (verifier.startsWith("recover.")) {
+      profile(result.user);
+      if (
+        !result.access_token ||
+        typeof result.expires_in !== "number" ||
+        result.expires_in <= 0
+      )
+        throw unavailable();
+      clearPendingSignIn(store);
+      clearSession(store);
+      // Never store the recovery refresh token or authorize room requests.
+      store.set(
+        "recovery",
+        result.access_token,
+        Math.min(600, result.expires_in),
+      );
+    } else {
+      save(store, result);
+      clearPendingSignIn(store);
+    }
   } catch {
     url.searchParams.set("authError", "callback");
   }

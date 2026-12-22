@@ -30,7 +30,7 @@
     "lint": "biome lint --error-on-warnings .",
     "format": "biome format --write .",
     "format:check": "biome format .",
-    "test": "node scripts/smoke-test.mjs && node --experimental-strip-types --test app/api/auth/hosted.test.mjs scripts/legacy-content.test.mjs",
+    "test": "node scripts/smoke-test.mjs && node --experimental-strip-types --test app/api/auth/hosted.test.mjs scripts/legacy-content.test.mjs scripts/mail.test.mjs && node scripts/reconcile-devices.mjs --self-test",
     "test:browser": "node scripts/browser.mjs",
     "test:model": "quint run scripts/room.qnt --backend=typescript --invariant=safety --max-samples=1000 --max-steps=30 --verbosity=1 && quint run scripts/outbox.qnt --backend=typescript --invariant=safety --max-samples=1000 --max-steps=30 --verbosity=1 && quint run scripts/permissions.qnt --backend=typescript --invariant=safety --max-samples=1000 --max-steps=30 --verbosity=1 && quint run scripts/migration.qnt --backend=typescript --invariant=safety --max-samples=1000 --max-steps=30 --verbosity=1 && quint run scripts/invite_policy.qnt --backend=typescript --invariant=safety --max-samples=1000 --max-steps=30 --verbosity=1 && quint run scripts/ack_compare.qnt --backend=typescript --invariant=invariant --max-samples=1000 --max-steps=30 --verbosity=1 && quint test scripts/ack_compare.qnt --backend=typescript --match=lostResponseTest",
     "test:restore": "node scripts/resilience.mjs",

@@ -52,6 +52,9 @@ test("Supabase sessions and PKCE callbacks with a mock identity provider", async
     expires_in: 3600,
   };
   let failingEndpoint,
+    resetStatus = 200,
+    updates = 0,
+    recoveryRequests = 0,
     exchanges = 0,
     refreshes = 0,
     challenge,
@@ -63,6 +66,19 @@ test("Supabase sessions and PKCE callbacks with a mock identity provider", async
     if (url.pathname === failingEndpoint)
       return Response.json({}, { status: 503 });
     const body = init.body ? JSON.parse(init.body) : null;
+    if (url.pathname === "/auth/v1/recover") {
+      recoveryRequests++;
+      assert.equal(init.method, "POST");
+      assert.equal(
+        url.searchParams.get("redirect_to"),
+        site + "/api/auth/callback",
+      );
+      assert.equal(body.code_challenge_method, "s256");
+      challenge = body.code_challenge;
+      if (body.email !== email)
+        return Response.json({ error_code: "user_not_found" }, { status: 404 });
+      return Response.json({});
+    }
     if (url.pathname === "/auth/v1/signup") {
       assert.equal(
         url.searchParams.get("redirect_to"),
@@ -94,13 +110,19 @@ test("Supabase sessions and PKCE callbacks with a mock identity provider", async
       }
     }
     assert.equal(init.headers.Authorization, "Bearer " + result.access_token);
+    if (url.pathname === "/auth/v1/user" && init.method === "PUT") {
+      updates++;
+      assert.deepEqual(body, { password: "replacement-password" });
+      return Response.json(resetStatus === 200 ? user : {}, {
+        status: resetStatus,
+      });
+    }
     if (url.pathname === "/auth/v1/user") return Response.json(user);
     assert.equal(url.pathname + url.search, "/auth/v1/logout?scope=local");
     return new Response(null, { status: 204 });
   });
-  const { hostedAuth, hostedCallback, HostedAuthError } = await import(
-    "../../../lib/hosted/auth.ts"
-  );
+  const { hostedAuth, hostedCallback, hostedSession, HostedAuthError } =
+    await import("../../../lib/hosted/auth.ts");
   const call = async (action, next) =>
     (
       await hostedAuth({}, { action, next, email, password: "test-only" })
@@ -217,4 +239,82 @@ test("Supabase sessions and PKCE callbacks with a mock identity provider", async
   user.email_confirmed_at = null;
   assert.equal((await call("session")).user, null);
   assert.equal(store.size, 0);
+  user.email_confirmed_at = verifiedAt;
+  await t.test(
+    "recovery uses a separate PKCE-bound reset cookie and no room session",
+    async () => {
+      const action = async (fields, origin = site) =>
+        (await hostedAuth({ headers: new Headers({ origin }) }, fields)).json();
+      const recover = {
+        action: "recover",
+        email,
+        next: "/?invite=private_link",
+      };
+      const reset = {
+        action: "resetPassword",
+        password: "replacement-password",
+      };
+      const status = (code) => (error) =>
+        error instanceof HostedAuthError && error.status === code;
+      await assert.rejects(
+        action(recover, "https://other.example.org"),
+        status(403),
+      );
+      await assert.rejects(
+        action({ ...recover, email: "invalid" }),
+        status(400),
+      );
+      assert.equal(recoveryRequests, 0);
+      await call("login");
+      await assert.rejects(action(reset), status(401));
+      await call("logout");
+      const missing = await action({ ...recover, email: "absent@example.org" });
+      assert.deepEqual(await action(recover), missing);
+      assert.deepEqual(missing, { backend: "supabase", user: null });
+      assert.equal(recoveryRequests, 2);
+      await assert.rejects(action(reset), status(401));
+      assert.equal((await callback()).headers.get("location"), site + "/#");
+      assert.deepEqual([...store.keys()], ["__Host-syncroom-recovery"]);
+      assert.equal(await hostedSession({}), null);
+      assert.deepEqual(await call("session"), {
+        backend: "supabase",
+        user: null,
+        recovery: true,
+      });
+      await assert.rejects(
+        action(reset, "https://other.example.org"),
+        status(403),
+      );
+      await assert.rejects(
+        action({ ...reset, password: "short" }),
+        status(400),
+      );
+      assert.equal(updates, 0);
+      resetStatus = 422;
+      await assert.rejects(action(reset), status(400));
+      assert.equal((await call("session")).recovery, true);
+      resetStatus = 200;
+      assert.deepEqual(await action(reset), {
+        backend: "supabase",
+        user: null,
+      });
+      assert.equal(store.size, 0);
+      await assert.rejects(action(reset), status(401));
+      assert.equal(updates, 2);
+      assert.equal(
+        (await callback()).headers.get("location"),
+        site + "/?authError=callback#",
+      );
+      await action(recover);
+      await callback();
+      resetStatus = 401;
+      await assert.rejects(action(reset), status(401));
+      assert.equal(store.size, 0);
+      await action(recover);
+      await callback();
+      await call("logout");
+      await assert.rejects(action(reset), status(401));
+      assert.equal(store.size, 0);
+    },
+  );
 });

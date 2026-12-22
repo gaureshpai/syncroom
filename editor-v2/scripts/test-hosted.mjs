@@ -1,7 +1,7 @@
 // Run after a production build in the isolated test checkout. No live Supabase.
 import assert from "node:assert/strict";
 import { fork } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
 const Y = process.send ? null : await import("yjs");
@@ -57,6 +57,9 @@ async function start(api, overrides = {}) {
       NODE_ENV: "production",
       NEXT_TELEMETRY_DISABLED: "1",
       SYNCROOM_BACKEND: "supabase",
+      SYNCROOM_INVITE_EMAIL: "",
+      SYNCROOM_RESEND_API_KEY: "",
+      SYNCROOM_RESEND_FROM: "",
       SUPABASE_URL: api,
       SUPABASE_PUBLISHABLE_KEY: publishable,
       SYNCROOM_SUPABASE_SECRET_KEY: key,
@@ -150,6 +153,62 @@ function gateway() {
     }
     try {
       const path = new URL(req.url, "http://127.0.0.1").pathname;
+      if (path === "/auth/v1/recover") {
+        assert.equal(req.method, "POST");
+        const parts = [];
+        for await (const part of req) parts.push(part);
+        const input = JSON.parse(Buffer.concat(parts));
+        assert.equal(input.email, "owner@example.org");
+        assert.equal(input.code_challenge_method, "s256");
+        const dest = new URL(req.url, "http://127.0.0.1").searchParams.get(
+          "redirect_to",
+        );
+        assert.equal(dest, stats.callback);
+        stats.challenge = input.code_challenge;
+        return reply(200, {});
+      }
+      if (path === "/auth/v1/token") {
+        const parts = [];
+        for await (const part of req) parts.push(part);
+        const input = JSON.parse(Buffer.concat(parts));
+        assert.equal(input.auth_code, "reset-fixture");
+        assert.equal(
+          createHash("sha256").update(input.code_verifier).digest("base64url"),
+          stats.challenge,
+        );
+        stats.challenge = null;
+        stats.resetToken = randomUUID();
+        return reply(200, {
+          access_token: stats.resetToken,
+          expires_in: 3600,
+          user: {
+            id: owner,
+            email: "owner@example.org",
+            email_confirmed_at: "2026-01-01T00:00:00Z",
+          },
+        });
+      }
+      if (path === "/auth/v1/user" && req.method === "PUT") {
+        assert.ok(
+          stats.resetToken &&
+            req.headers.authorization === "Bearer " + stats.resetToken,
+        );
+        const parts = [];
+        for await (const part of req) parts.push(part);
+        assert.equal(
+          typeof JSON.parse(Buffer.concat(parts)).password,
+          "string",
+        );
+        stats.recovered = true;
+        return reply(200, { id: owner });
+      }
+      if (path === "/auth/v1/logout") {
+        if (req.headers.authorization === "Bearer " + tokens.get(other))
+          return reply(503, {});
+        assert.equal(req.headers.authorization, "Bearer " + stats.resetToken);
+        stats.resetToken = null;
+        return reply(200, {});
+      }
       if (path === "/auth/v1/user") {
         assert.ok(
           req.headers.apikey === publishable,
@@ -383,12 +442,17 @@ async function verify() {
       email: "editor@example.org",
       role: "editor",
     });
+    await a(owner, "claimMail", { roomId, token }, 400);
+    await a(owner, "emailInvite", { roomId, token }, 503);
     stats.unverified = editor;
     assert.ok((await b(editor, "session")).user === null);
     await b(editor, "join", { token }, 401);
     stats.unverified = null;
     await b(other, "join", { token, email: "editor@example.org" }, 403);
     assert.equal((await b(editor, "join", { token })).room.role, "editor");
+    // Lost redemption response, retry through a different Next instance.
+    assert.equal((await a(editor, "join", { token })).room.role, "editor");
+    await b(other, "join", { token }, 403);
     await verifyFiles(first, second, stats, roomId);
     const A = { roomId, userId: owner, clientId: "alpha" },
       B = { roomId, userId: editor, clientId: "beta" };
@@ -590,6 +654,52 @@ async function browserFlow(site, stats) {
       anonymous = await page();
     await anonymous.goto(site);
     await anonymous.getByText("Continue with Google").waitFor();
+    stats.callback = site + "/api/auth/callback";
+    await anonymous.getByRole("button", { name: "Forgot password?" }).click();
+    await anonymous
+      .getByLabel("Email", { exact: true })
+      .fill("owner@example.org");
+    await anonymous.getByRole("button", { name: "Send reset link" }).click();
+    await anonymous
+      .getByRole("heading", { name: "Check your email" })
+      .waitFor();
+    assert.ok(stats.challenge);
+    await anonymous.goto(stats.callback + "?code=reset-fixture");
+    await anonymous
+      .getByRole("heading", { name: "Choose a new password" })
+      .waitFor();
+    const denied = await anonymous.request.post(site + "/api/local", {
+      headers: { origin: site },
+      data: { action: "list" },
+    });
+    assert.equal(denied.status(), 401);
+    const nextPassword = randomUUID();
+    await anonymous.locator("[name=password]").fill(nextPassword);
+    await anonymous.locator("[name=confirm]").fill(nextPassword);
+    await anonymous.getByRole("button", { name: "Update password" }).click();
+    await anonymous.getByText(/Password updated/).waitFor();
+    assert.equal(stats.recovered, true);
+    assert.equal(stats.resetToken, null);
+    console.log(
+      "PASS browser PKCE recovery, no room access, password update and recovery logout with fixture Auth",
+    );
+    const signingOut = await page(other);
+    await signingOut.goto(site);
+    await signingOut
+      .getByRole("button", { name: "Account", exact: true })
+      .click();
+    await signingOut
+      .getByRole("button", { name: "Sign out", exact: true })
+      .click();
+    await signingOut.getByText(/Signed out in this browser/).waitFor();
+    await signingOut.getByText("Continue with Google").waitFor();
+    assert.equal(
+      await signingOut
+        .getByRole("button", { name: "Account", exact: true })
+        .count(),
+      0,
+    );
+    await signingOut.close();
     await a.goto(site);
     const click = (p, name) =>
       p.getByRole("button", { name, exact: typeof name === "string" }).click();

@@ -1,3 +1,4 @@
+import { mailConfiguration, sendInvitation } from "./mail";
 import { type NextRequest, NextResponse } from "next/server";
 import { type Input, RequestError } from "../server/auth";
 import { mergeDocument, seed } from "../server/rooms";
@@ -188,6 +189,36 @@ export async function hostedPost(request: NextRequest, input: Input) {
     if (!actor || (action === "sync" && actor !== userId))
       throw new RequestError("Sign in again.", 401);
     if (action === "sync") return NextResponse.json(await sync(actor, input));
+    if (action === "emailInvite") {
+      const { site } = settings();
+      if (request.headers.get("origin") !== site)
+        throw new RequestError("Invalid origin.", 403);
+      const config = mailConfiguration(site);
+      if (!config)
+        throw new RequestError(
+          "Email delivery is unavailable. Copy the link instead.",
+          503,
+        );
+      if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token))
+        throw new RequestError("Invalid invitation.");
+      // Never accept a client-chosen recipient, sender, URL or message.
+      const claim = await rpc(actor, { action: "claimMail", roomId, token });
+      const delivery = await sendInvitation(config, claim.email, token);
+      return NextResponse.json(
+        { delivery },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
+    if (action === "invite") {
+      const invitation = await rpc(actor, { action, roomId, role, email });
+      return NextResponse.json(
+        {
+          token: invitation.token,
+          mailEnabled: !!mailConfiguration(settings().site),
+        },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
     if (
       ![
         "list",
@@ -196,7 +227,6 @@ export async function hostedPost(request: NextRequest, input: Input) {
         "room",
         "leave",
         "rename",
-        "invite",
         "access",
         "delete",
       ].includes(String(action))

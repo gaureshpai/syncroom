@@ -42,3 +42,5 @@ After `pnpm build`, run `pnpm browsers:install` and `pnpm test:devices` for the 
 - [Technical architecture](ARCHITECTURE.md) covers the data flow, request contract, permissions, storage and limits.
 - [Operations and recovery](OPERATIONS.md) covers startup, health checks, save failures, backups, restores and test commands.
 - [Audit and validation](YJS_SETUP.md) records the original implementation, backup and restore drills, measured load, browser interoperability and remaining gaps.
+
+For hosted password resets and opt-in invitation delivery see [hosted operations](docs/HOSTED.md). Before changing origins follow the [offline device checklist](docs/RECONCILIATION.md).

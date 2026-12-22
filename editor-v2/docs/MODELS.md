@@ -33,3 +33,14 @@ Run `.\node_modules\.bin\quint.cmd test scripts/ack_compare.qnt --backend=typesc
 The first relocated run used seeds 0x16e91cdd31f0c3, 0x11a55d6707824, 0x1921f02dc79b6e, 0x1ae0b45b0a5d6a, 0x18c279fa5261c4 and 0x1f317e6398c7cc respectively in the command loop above. The final rerun used 0x1b491e40b67d4f, 0x191ba938c9097d, 0x5bac59f24e2ae, 0xce393474aefe5, 0x1579a9220d35fb and 0x190f848655be36. Append --seed=VALUE to reproduce each sample.
 
 The initial local models had expression grouping errors during refinement. These failed typechecking and were fixed before the six positive runs. Only the separate legacy counterexample is an intended failure.
+
+## Fixed seed for the revised acknowledgement property
+
+```powershell
+.\node_modules\.bin\quint.cmd run scripts/ack_compare.qnt --backend=typescript --invariant=invariant --max-samples=1000 --max-steps=30 --seed=0x190f848655be36 --verbosity=1
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+.\node_modules\.bin\quint.cmd test scripts/ack_compare.qnt --backend=typescript --match=lostResponseTest
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+```
+
+Both commands exited 0 in the main worktree. The expected negative run above is separate.

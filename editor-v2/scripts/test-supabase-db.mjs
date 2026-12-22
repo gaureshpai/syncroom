@@ -92,11 +92,48 @@ async function verify() {
   await access(owner, "remove", 400);
   for (const email of [undefined, "", "not-an-email", " OWNER@example.org "])
     await invite(email, "viewer", 400);
+  const mail = await invite("other@example.org");
+  await action(editor, "claimMail", mail, 403);
+  const claims = await Promise.all(
+    [1, 2].map(async () =>
+      JSON.parse(
+        await sql(
+          "set role service_role; select " +
+            rpcQuery(owner, { action: "claimMail", roomId, ...mail }) +
+            ";",
+        ),
+      ),
+    ),
+  );
+  assert.equal(claims.filter((c) => c.email === "other@example.org").length, 1);
+  assert.equal(claims.filter((c) => c.status === 403).length, 1);
   const expired = await invite("other@example.org");
   await sql(
     "update syncroom_v2_private.invites set expires_at=now()-interval '1 day';",
   );
   await join(other, expired, 403);
+  await action(owner, "claimMail", expired, 403);
+  const ledger = "syncroom_v2_private.invitation_attempts";
+  await sql(
+    `insert into ${ledger}(sender) select '${owner}' from generate_series(1,18);`,
+  );
+  await invite("guest@example.org", "viewer", 429);
+  await sql(`update ${ledger} set attempted=now()-interval '2 minutes';
+  insert into ${ledger}(sender,attempted) select '${owner}',now()-interval '2 minutes' from generate_series(1,80);`);
+  await invite("other@example.org", "viewer", 429);
+  await sql(`update ${ledger} set attempted=now()-interval '2 hours';`);
+  const held = await invite("guest@example.org");
+  await sql(`update ${ledger} set attempted=now()-interval '2 hours';
+    insert into ${ledger}(sender,delivery) select '${owner}',true from generate_series(1,20);`);
+  await action(owner, "claimMail", held, 429);
+  await sql(`update ${ledger} set attempted=now()-interval '2 minutes';
+    insert into ${ledger}(sender,delivery,attempted) select '${owner}',true,now()-interval '2 minutes' from generate_series(1,80);`);
+  await action(owner, "claimMail", held, 429);
+  await sql(`update ${ledger} set attempted=now()-interval '2 hours';`);
+  assert.equal(
+    (await action(owner, "claimMail", held)).email,
+    "guest@example.org",
+  );
   const replaced = await invite("guest@example.org", "editor");
   const link = await invite(" Guest@Example.Org ");
   await join(other, { ...link, email: "guest@example.org" }, 403);
@@ -106,6 +143,9 @@ async function verify() {
   );
   await join(guest, replaced, 403);
   assert.equal((await join(guest, link)).room.role, "viewer");
+  assert.equal((await join(guest, link)).room.role, "viewer");
+  await join(other, link, 403);
+  await access(guest, "viewer");
   await join(guest, link, 403);
   await sync(guest, true, 403);
   await sql(

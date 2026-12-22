@@ -4,6 +4,8 @@ import dynamic from "next/dynamic";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useRoom } from "../lib/use-room";
 import { Files } from "./Files";
+import { InvitationEmail } from "./InvitationEmail";
+import { DeviceReport } from "./DeviceReport";
 
 const Editor = dynamic(() => import("./Editor"), {
   ssr: false,
@@ -145,9 +147,12 @@ function Account({ user }: { user: User }) {
                 const result = await request<{
                   revocationUnconfirmed?: boolean;
                 }>("logout");
-                location.replace(
+                history.replaceState(
+                  null,
+                  "",
                   result.revocationUnconfirmed ? "/#local-signout" : "/",
                 );
+                location.reload();
               })
             }
           >
@@ -156,6 +161,114 @@ function Account({ user }: { user: User }) {
         </Modal>
       )}
     </>
+  );
+}
+
+function PasswordRecovery({ back }: { back?: () => void }) {
+  const reset = !back;
+  const [sent, setSent] = useState(false);
+  const { busy, run, alert } = useTask();
+  return (
+    <main className="sr-auth">
+      <section className="sr-auth-main">
+        <Brand />
+        <form
+          className="sr-fields"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const fields = new FormData(event.currentTarget);
+            run(async () => {
+              if (reset) {
+                const password = fields.get("password");
+                if (password !== fields.get("confirm"))
+                  throw new Error("The passwords do not match.");
+                await request("resetPassword", { password });
+                history.replaceState(null, "", "/#password-changed");
+                location.reload();
+              } else {
+                await request("recover", { email: fields.get("email") });
+                setSent(true);
+              }
+            });
+          }}
+        >
+          <h1>
+            {reset
+              ? "Choose a new password"
+              : sent
+                ? "Check your email"
+                : "Reset your password"}
+          </h1>
+          {reset ? (
+            <>
+              <label>
+                New password
+                <input
+                  type="password"
+                  name="password"
+                  autoComplete="new-password"
+                  required
+                  minLength={8}
+                  maxLength={256}
+                  placeholder="At least 8 characters"
+                />
+              </label>
+              <label>
+                Confirm new password
+                <input
+                  type="password"
+                  name="confirm"
+                  autoComplete="new-password"
+                  required
+                  minLength={8}
+                  maxLength={256}
+                />
+              </label>
+            </>
+          ) : sent ? (
+            <p role="status">
+              If an account matches that email, you’ll receive a reset link.
+              Open it in this browser.
+            </p>
+          ) : (
+            <label>
+              Email
+              <input
+                type="email"
+                name="email"
+                autoComplete="email"
+                required
+                maxLength={254}
+              />
+            </label>
+          )}
+          {alert}
+          {!sent && (
+            <button className="sr-primary" disabled={busy}>
+              {busy
+                ? "Please wait…"
+                : reset
+                  ? "Update password"
+                  : "Send reset link"}
+            </button>
+          )}
+          <button
+            className="sr-link"
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              if (back) return back();
+              run(async () => {
+                await request("logout");
+                location.replace("/");
+              });
+            }}
+          >
+            Back to sign in
+          </button>
+        </form>
+      </section>
+    </main>
   );
 }
 
@@ -169,9 +282,12 @@ function Auth({
   callbackError: boolean;
 }) {
   const [signup, setSignup] = useState(false);
+  const [forgot, setForgot] = useState(false);
   const [verification, setVerification] = useState("");
   const { busy, run, alert } = useTask();
   const next = location.pathname + location.search;
+  if (hosted && forgot)
+    return <PasswordRecovery back={() => setForgot(false)} />;
   return (
     <main className="sr-auth">
       <section className="sr-auth-main">
@@ -209,6 +325,11 @@ function Auth({
                     : "Sign in to access your documents."}
             </p>
           </div>
+          {hosted && location.hash === "#password-changed" && (
+            <p role="status">
+              Password updated. Sign in with your new password.
+            </p>
+          )}
           {hosted && location.hash === "#local-signout" && (
             <div role="alert" className="sr-error">
               Signed out in this browser. Supabase couldn’t confirm that the
@@ -289,6 +410,16 @@ function Auth({
           <button disabled={busy} className="sr-primary">
             {busy ? "Please wait…" : signup ? "Create account" : "Sign in"}
           </button>
+          {hosted && !signup && (
+            <button
+              type="button"
+              className="sr-link"
+              disabled={busy}
+              onClick={() => setForgot(true)}
+            >
+              Forgot password?
+            </button>
+          )}
           <div className="sr-switch">
             {signup ? "Already have an account?" : "New to Syncroom?"}{" "}
             <button
@@ -578,6 +709,7 @@ function Share({
   const [recipient, setRecipient] = useState("");
   const [link, setLink] = useState("");
   const [copied, setCopied] = useState(false);
+  const [mailEnabled, setMailEnabled] = useState(false);
   const { busy, run, alert } = useTask();
   const owner = room.role === "owner";
   return (
@@ -592,11 +724,15 @@ function Share({
             event.preventDefault();
             run(async () => {
               setLink("");
-              const { token } = await request<{ token: string }>("invite", {
+              const { token, mailEnabled: available } = await request<{
+                token: string;
+                mailEnabled?: boolean;
+              }>("invite", {
                 roomId: room.id,
                 role,
                 ...(user.hosted ? { email: recipient.trim() } : {}),
               });
+              setMailEnabled(!!available);
               setCopied(false);
               setLink(
                 location.origin + "/?invite=" + encodeURIComponent(token),
@@ -661,9 +797,12 @@ function Share({
               </button>
             </div>
           )}
+          {user.hosted && link && mailEnabled && (
+            <InvitationEmail key={link} roomId={room.id} link={link} />
+          )}
           <small>
             {user.hosted
-              ? "Copy and send the link yourself. Only the recipient can use it, once within 24 hours, after verifying their email."
+              ? "Only the verified recipient can redeem this invitation within 24 hours. Share privately. Creating a new link for this address replaces the old one."
               : "Anyone with a link can use it once within 24 hours. Removing someone or changing them to viewer cancels all unused links."}
           </small>
         </form>
@@ -861,6 +1000,19 @@ function Workspace({ initial, user }: { initial: Room; user: User }) {
                 Room ID <strong>{id}</strong>
               </p>
               <p>Your access · {room.role}</p>
+              <details>
+                <summary>Offline recovery</summary>
+                <DeviceReport
+                  user={user}
+                  roomId={id}
+                  unsafe={
+                    !doc ||
+                    /keep tab open|local draft|saving|check local edits|not saved/i.test(
+                      status,
+                    )
+                  }
+                />
+              </details>
               {user.hosted && <Files roomId={id} writable={!viewer && !!doc} />}
               <details>
                 <summary>How does live editing work?</summary>
@@ -910,6 +1062,7 @@ export default function Syncroom() {
     invite?: boolean;
     hosted?: boolean;
     callbackError?: boolean;
+    recovery?: boolean;
     room?: Room;
     error?: string;
   }>();
@@ -930,10 +1083,14 @@ export default function Syncroom() {
       }
       const token = params.get("invite");
       const roomId = params.get("room");
-      const session = await request<{ user: User | null; backend?: string }>(
-        "session",
-      );
+      const session = await request<{
+        user: User | null;
+        backend?: string;
+        recovery?: boolean;
+      }>("session");
       const hosted = session.backend === "supabase";
+      if (hosted && session.recovery)
+        return setState({ user: null, recovery: true });
       const user = session.user ? { ...session.user, hosted } : null;
       const callbackError = hosted && params.has("authError");
       if (callbackError) {
@@ -972,6 +1129,7 @@ export default function Syncroom() {
     );
   }, []);
   if (!state) return <div className="sr-empty">Opening Syncroom…</div>;
+  if (state.recovery) return <PasswordRecovery />;
   if (!state.user)
     return state.error ? (
       <div className="sr-empty">{state.error}</div>

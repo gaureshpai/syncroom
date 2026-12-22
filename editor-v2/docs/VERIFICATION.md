@@ -144,3 +144,28 @@ After that fix the full host suite passed 5/5, the targeted repetition passed 3/
 ## Tooling and sources
 
 The requested [poteto-mode](https://github.com/cursor/plugins/tree/559923e0c8236ab1ca43d0ccf56a634248053548/pstack/skills/poteto-mode) Markdown installation contains 25 files verified against Git blob hashes. Build the Lever led to the reusable migration rehearsal. Make Operations Idempotent led to retry and duplicate checks. Prove It Works led to verification of persisted text after process and container restarts. The [bro](https://github.com/cursor/plugins/tree/main/pstack/skills/bro) instructions were read and applied to simplify explanations and the approval steps. Cursor-specific agent types, commands and executable helpers were not installed or used. Both skills are now listed by Codex.
+
+## Main-worktree follow-up
+
+The initial Node 24 smoke bootstrap exited 7 before the first test. The compiled backend imported lib/hosted/mail.mjs, absent from the explicit source list in scripts/smoke-test.mjs. The original failed tree contained auth.mjs and backend.mjs only in that directory. Adding lib/hosted/mail to the list fixed the import. A later shell that printed a failing log and exited successfully was excluded from passing evidence.
+
+For a serial control, an isolated Node loader omitted only that entry in memory. It reproduced ERR_MODULE_NOT_FOUND and exit 7. With the entry restored, one serial and two simultaneous smoke processes each passed 7/7 with exit 0. Each process had its own TEMP and TMP. The smoke runner actually calls mkdtempSync under the project and reuses its first disposable SQLite file only across restarts in that process. Instrumentation of creation and removal recorded nine distinct directories in the corrected runs, all removed by their creators. The failing bootstrap never reached normal teardown. No shared cleanup was observed.
+
+Run this PowerShell block from editor-v2 in a fresh shell. Each log records one task. Preserve the native result before reading output. For the expected negative model check use [the model guide](MODELS.md) separately.
+
+```powershell
+$logs = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))
+foreach ($task in 'check','lint','format:check','test','test:model','build','test:e2e','test:restore','test:hosted','test:migration','test:docker','test:browser','test:devices','test:load') {
+  $log = Join-Path $logs.FullName ($task.Replace(':','-') + '.log')
+  pnpm $task *> $log
+  $rc = $LASTEXITCODE
+  "$task exit=$rc" | Tee-Object -Append -FilePath (Join-Path $logs.FullName 'results.txt')
+  Get-Content $log -Tail 5
+  if ($rc -ne 0) { exit $rc }
+  if (Select-String -Path $log -Quiet -Pattern 'ELIFECYCLE|Test failed\. See above') { exit 99 }
+}
+```
+
+Type checking, lint, formatting, tests and production build each exited 0. The test script passed 7 smoke tests, 10 Node tests and the device inventory self-test. Windows Chromium and the Linux Docker app each passed 13/13. Container restart and fresh login recovered the saved content. Backup and restore, WAL recovery, crash handling and the Chromium collaboration drill exited 0. Both migration fixtures passed dry run, stale plan, forced abort, equivalence, write fencing, offline recovery and guarded rollback. The hosted fixture passed PostgreSQL permissions, competing commits, forced post-commit crash, reset and local logout UI, recipient checks and private file access. It uses a local Auth and Storage simulation. Mail transport used synthetic responses only.
+
+The six bounded Quint checks and deterministic lost-response trace passed. The separately seeded legacy replacement property produced the expected violation with exit 1. A finite model cannot establish eventual delivery. The application checks independently exercised a lost HTTP response, retry without duplicate text, server acceptance before downgrade and rejection after downgrade. No fixture establishes the absence of pending edits on real devices.

@@ -9,7 +9,7 @@
 | Root auth/session and workspace features | Server-side PKCE, verified hosted identity, HttpOnly cookies, owner-controlled roles | No live login, recovery-email flow or automatic account migration was verified. Local accounts have no email verification. |
 | Room and update API routes | POST /api/local dispatches to standalone or hosted mode. Only the server can call the private commit action. | This endpoint is separate from the released API. Old tabs must be drained and fenced before cutover. |
 | Legacy Y.Text and later append log | Y.Doc XML content, comments, versioned snapshots, update log and conflict retries | Conversion generates new Yjs IDs. Historical bytes remain in the source. Document equivalence needs an approved restore. |
-| Earlier email and invitation security changes | Confirmed-address matching and a short-lived single-use link in hosted mode | Manual delivery only. No equivalent automated invitation mail, historical sender quotas or idempotent successful-link replay. Review throttling, abuse and lost redemption responses before rollout. |
+| Earlier email and invitation security changes | Confirmed-address matching and a short-lived single-use link in hosted mode | Manual by default. Optional provider submission, separate issuance and delivery limits and same-account redemption retry have isolated coverage. Live delivery, sender reputation and legacy quota continuity remain unverified. |
 | Authenticated Realtime and WebSocket transport | HTTP polling with current membership checks per request and recheck at commit | Per-poll identity validation and full-state server reads have no hosted scale benchmark. The older transport stays with the released app. |
 | Original migration scripts, recovery and tests | All eight migration scripts and the original regression tree remain at the root. The candidate has its own coverage. | The isolated HTTP fixture exercises the actual hosted sync route missing in the early review. This does not prove full legacy feature or security parity. |
 
@@ -17,7 +17,7 @@
 
 The repository is private. The local Vercel link names project `syncroom`. GitHub reported a successful production deployment for the base SHA to `syncroom-9atcze46c-gauresh.vercel.app`. The stable alias [syncroom-omega.vercel.app](https://syncroom-omega.vercel.app) returned the Syncroom homepage with HTTP 200 and health 503 with status unconfigured. In the base implementation this is the missing URL or public key path. A subsequent operator read-only dashboard check confirmed Gauresh's syncroom project, Ready on master 7867c69 with only this alias listed. Environment names and scopes were observed with values masked. Both the root and health path of [syncroom.gauresh.dev](https://syncroom.gauresh.dev) returned Vercel 404 DEPLOYMENT_NOT_FOUND. The Vercel project API returned 403. DNS resolution alone does not establish domain ownership or assignment. No routing change is included.
 
-Repeat anonymous GETs returned 200 on the alias homepage, 503 unconfigured on health and 404 for /about, /privacy and /terms. All five custom-host probes returned DEPLOYMENT_NOT_FOUND. A Ready deployment shows a build was served. It cannot certify sign-in or durability.
+After the operator added the custom domain, anonymous GETs on 2026-12-22 at 18:11 UTC returned 200 for the homepage, 503 unconfigured for health and 404 for /about, /privacy and /terms on both hosts. A Ready deployment shows a build was served. It cannot certify sign-in or durability.
 
 ## Decide which application runs
 

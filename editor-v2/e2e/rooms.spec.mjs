@@ -4,6 +4,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "playwright/test";
+import { reconcile } from "../scripts/reconcile-devices.mjs";
 import { collaboration } from "../scripts/collaboration.mjs";
 
 let base = process.env.SYNCROOM_TEST_URL;
@@ -490,6 +491,60 @@ test("regaining edit access replays valid slots and retains damaged ones", async
       Object.keys(localStorage).filter((k) => k.startsWith("syncroom:outbox:")),
     ),
   ).toEqual([damaged]);
+});
+
+test("offline report scopes records to the account and preserves the outbox", async ({
+  page,
+}) => {
+  await account(page, "reporter");
+  const roomId = await create(page, "Recovery report");
+  const reconnect = await disconnectWriter(page);
+  await insert(page, "Offline copy");
+  await expect(page.getByRole("status")).toContainText("Offline");
+  const original = await page.evaluate(() => {
+    localStorage.setItem(
+      "syncroom:outbox:another:private:other:0",
+      "secret-other-account",
+    );
+    return Object.keys(localStorage)
+      .filter((k) => k.startsWith("syncroom:outbox:"))
+      .sort();
+  });
+  await button(page, "File").click();
+  await page.getByText("Offline recovery", { exact: true }).click();
+  await page.getByLabel("Device label").fill("laptop");
+  const download = page.waitForEvent("download");
+  await button(page, "Export device report").click();
+  const chunks = [];
+  for await (const chunk of await (await download).createReadStream())
+    chunks.push(chunk);
+  const json = Buffer.concat(chunks).toString();
+  expect(json).not.toContain("secret-other-account");
+  const report = JSON.parse(json);
+  expect(report.devices[0].evidence).toBe("pending");
+  const expected = {
+    account: report.account,
+    roomId,
+    origin: base,
+    backend: "sqlite",
+    deviceIds: ["laptop"],
+  };
+  expect(reconcile(report, expected).status).toBe("ready-for-manual-merge");
+  expect(
+    reconcile(report, { ...expected, deviceIds: ["laptop", "phone"] }).status,
+  ).toBe("blocked");
+  expect(
+    await page.evaluate(() =>
+      Object.keys(localStorage)
+        .filter((k) => k.startsWith("syncroom:outbox:"))
+        .sort(),
+    ),
+  ).toEqual(original);
+  await button(page, "Close").click();
+  await reconnect();
+  await saved(page);
+  await page.reload();
+  await expect(page.locator(editor)).toHaveText("Offline copy");
 });
 
 test("an oversized response preserves unsaved edits for recovery", async ({

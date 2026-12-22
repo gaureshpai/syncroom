@@ -50,6 +50,19 @@ create table if not exists invites (
 );
 -- Existing tokens without a verified recipient remain unusable.
 alter table invites add column if not exists recipient_email text;
+-- A receipt cannot grant access again. The accepting account may only
+-- retrieve its still-current membership after a lost response.
+alter table invites add column if not exists accepted_by uuid;
+alter table invites add column if not exists mail_claimed boolean not null default false;
+-- Separate from replaceable tokens so reissuing or deleting a room cannot
+-- reset the rolling per-sender limit.
+create table if not exists invitation_attempts (
+  sender uuid not null references auth.users(id) on delete cascade,
+  attempted timestamptz not null default clock_timestamp()
+);
+alter table invitation_attempts add column if not exists delivery boolean not null default false;
+alter table invitation_attempts enable row level security;
+create index if not exists invitation_sender_time on invitation_attempts(sender,attempted);
 create index if not exists room_tokens on invites(room_id);
 create table if not exists presence (
   room_id text,
@@ -113,6 +126,7 @@ declare
   client text := btrim(p_input->>'clientId');
   token text := p_input->>'token';
   actor_email text;
+  accepted uuid;
   checked_hash text;
   tries integer;
   recipient text := lower(btrim(p_input->>'email'));
@@ -195,12 +209,17 @@ begin
   select role into my_role from members where room_id=rid and user_id=p_actor;
   if op='join' then
     if key_hash is not null then
-      select role into wanted from invites where token_hash=key_hash and room_id=rid
+      select role,accepted_by into wanted,accepted from invites where token_hash=key_hash and room_id=rid
         and expires_at>clock_timestamp() and recipient_email=actor_email
         and exists(select 1 from auth.users u where u.id=p_actor
           and u.email_confirmed_at is not null and lower(btrim(u.email))=recipient_email)
         for update;
       if not found then return bad_link; end if;
+      if accepted is not null then
+        if accepted<>p_actor or my_role is null or my_role='removed' then return bad_link; end if;
+        -- Do not restore the original grant after a downgrade.
+        wanted:=my_role;
+      end if;
     else
       if my_role='removed' or pass is null or doc.password_hash is null then return denied; end if;
       if checked_hash is distinct from doc.password_hash then return denied; end if;
@@ -214,7 +233,9 @@ begin
       my_role := wanted;
       event_text := 'joined as ' || wanted;
     end if;
-    if key_hash is not null then delete from invites where token_hash=key_hash; end if;
+    if key_hash is not null and accepted is null then
+      update invites set accepted_by=p_actor where token_hash=key_hash;
+    end if;
   end if;
   if my_role is null or my_role='removed' then return denied; end if;
 
@@ -265,14 +286,34 @@ begin
     delete from invites where room_id=rid and recipient_email=actor_email;
     insert into activity(room_id,actor,action) values(rid,p_actor,'left the document');
     return '{}';
-  elsif op in ('rename','access','invite','delete') then
+  elsif op in ('rename','access','invite','claimMail','delete') then
     if my_role<>'owner' then return denied; end if;
+    -- Enforce separate rolling budgets at issuance AND delivery, including
+    -- links created in a previous window. Only a valid claim spends a slot.
+    if op in ('claimMail','invite') then
+      perform pg_advisory_xact_lock(hashtext('syncroom-v2-invite:'||p_actor::text));
+      delete from invitation_attempts where sender=p_actor and attempted<=clock_timestamp()-interval '1 hour';
+      if (select count(*) from invitation_attempts where sender=p_actor and delivery=(op='claimMail') and attempted>clock_timestamp()-interval '1 minute')>=20
+         or (select count(*) from invitation_attempts where sender=p_actor and delivery=(op='claimMail'))>=100 then
+        return '{"error":"Too many invitations. Try again later.","status":429}';
+      end if;
+    end if;
     if op='delete' then
       delete from rooms where id=rid;
       return '{}';
     elsif op='rename' then
       update rooms set title=title_in,updated_at=clock_timestamp() where id=rid returning * into doc;
       event_text := 'renamed the document';
+    elsif op='claimMail' then
+      -- Exactly one delivery attempt for a still-current, unspent link.
+      update invites set mail_claimed=true
+      where token_hash=sha256(convert_to(token,'UTF8')) and room_id=rid
+        and accepted_by is null and not mail_claimed and expires_at>clock_timestamp()
+        and recipient_email is not null
+      returning recipient_email into recipient;
+      if not found then return bad_link; end if;
+      insert into invitation_attempts(sender,delivery) values(p_actor,true);
+      return jsonb_build_object('email',recipient);
     elsif op='invite' then
       if wanted is null or wanted not in ('editor','viewer') then return invalid; end if;
       if jsonb_typeof(p_input->'email') is distinct from 'string'
@@ -280,6 +321,7 @@ begin
          or recipient !~ '^[^@[:space:]]+@[^@[:space:]]+[.][^@[:space:]]+$' then
         return '{"error":"Enter another person''s email address.","status":400}';
       end if;
+      insert into invitation_attempts(sender) values(p_actor);
       token := replace(gen_random_uuid()::text || gen_random_uuid()::text,'-','');
       delete from invites where room_id=rid and (expires_at<=clock_timestamp() or recipient_email=recipient);
       insert into invites(token_hash,room_id,role,recipient_email)

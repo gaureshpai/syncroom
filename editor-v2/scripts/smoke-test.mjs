@@ -51,6 +51,7 @@ async function startServer() {
     "lib/server/rooms",
     "lib/hosted/auth",
     "lib/hosted/backend",
+    "lib/hosted/mail",
     "app/api/local/route",
     "app/api/health/route",
     "app/api/files/route",
