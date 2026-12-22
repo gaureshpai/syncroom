@@ -277,4 +277,132 @@ async function verify() {
   );
 }
 
-await withDatabase(verify);
+async function verifyVersions(request) {
+  const initial = new Y.Doc();
+  initial.getText("body").insert(0, "Original");
+  const state = encode(initial);
+  const { room } = await request(owner, {
+    action: "create",
+    title: "Draft",
+    state,
+  });
+  const roomId = room.id;
+  const run = (actor, action, args = {}, status) =>
+    request(actor, { action, roomId, ...args }, status);
+  const { token } = await run(owner, "invite", {
+    email: "editor@example.org",
+    role: "editor",
+  });
+  await run(editor, "join", { token });
+  const versionId = crypto.randomUUID();
+  const save = { versionId, name: "  Initial  ", state: "ignored" };
+  await run(editor, "saveVersion", { ...save, name: "  " }, 400);
+  await run(editor, "saveVersion", { ...save, name: "x".repeat(81) }, 400);
+  await run(editor, "saveVersion", { ...save, versionId: "bad" }, 400);
+  await run(editor, "saveVersion", save);
+  await run(owner, "rename", { title: "Revised" });
+  initial.getText("body").insert(0, "New ");
+  const merged = encode(initial);
+  await run(owner, "commit", { version: 0, state: merged, update: merged });
+  await run(editor, "saveVersion", save);
+  await run(owner, "saveVersion", save, 409);
+  const second = crypto.randomUUID();
+  await run(owner, "saveVersion", { versionId: second, name: "Latest" });
+  const { versions } = await run(owner, "versions");
+  assert.deepEqual(
+    versions.map((v) => v.id),
+    [second, versionId],
+  );
+  assert.equal(versions[1].name, "Initial");
+  assert.equal(versions[1].title, "Draft");
+  assert.equal(versions[1].author, "editor");
+  assert.ok(Date.parse(versions[1].createdAt));
+  assert.equal((await run(owner, "previewVersion", save)).state, state);
+  const restoreRequest = { ...save, requestId: crypto.randomUUID() };
+  await run(editor, "restoreVersion", save, 400);
+  const copy = await run(editor, "restoreVersion", restoreRequest);
+  assert.deepEqual(await run(editor, "restoreVersion", restoreRequest), copy);
+  assert.notEqual(copy.roomId, roomId);
+  const { room: restored } = await run(editor, "room", copy);
+  assert.equal(restored.title, "Copy of Draft");
+  assert.equal(restored.role, "owner");
+  assert.equal(restored.members.length, 1);
+  await run(owner, "room", copy, 403);
+  await run(editor, "previewVersion", { ...copy, versionId }, 404);
+  const snapshot = await run(editor, "sync", { ...copy, clientId: "copy" });
+  assert.equal(snapshot.state, state);
+  assert.equal(snapshot.version, 0);
+  assert.equal(
+    (await run(owner, "sync", { clientId: "source" })).state,
+    merged,
+  );
+  for (const role of ["viewer", "remove"]) {
+    await run(owner, "access", { userId: editor, role });
+    for (const op of [
+      "versions",
+      "saveVersion",
+      "previewVersion",
+      "restoreVersion",
+    ])
+      await run(editor, op, restoreRequest, 403);
+  }
+  for (let i = 2; i < 50; i++)
+    await run(owner, "saveVersion", {
+      versionId: crypto.randomUUID(),
+      name: String(i),
+    });
+  await run(
+    owner,
+    "saveVersion",
+    { versionId: crypto.randomUUID(), name: "Overflow" },
+    409,
+  );
+  await run(owner, "saveVersion", { versionId: second, name: "Latest" });
+  await run(owner, "delete");
+  assert.equal(
+    (await run(editor, "sync", { ...copy, clientId: "copy" })).state,
+    state,
+  );
+  await run(editor, "delete", copy);
+  console.log(
+    "PASS named versions, retries, permissions, limits and isolated restore",
+  );
+}
+
+if (process.argv.includes("--versions-pglite")) {
+  const { PGlite } = await import("@electric-sql/pglite");
+  const { pgcrypto } = await import("@electric-sql/pglite/contrib/pgcrypto");
+  const db = new PGlite({ extensions: { pgcrypto } });
+  try {
+    await db.exec(`
+      create role anon; create role authenticated; create role service_role;
+      create schema auth;
+      create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz,raw_user_meta_data jsonb);
+      insert into auth.users values
+        ('${owner}','owner@example.org',now(),null),
+        ('${editor}','editor@example.org',now(),null);
+    `);
+    await db.exec(migration);
+    await db.exec(migration);
+    await db.exec("set role service_role");
+    await verifyVersions(async (actor, input, status = 200) => {
+      const { rows } = await db.query(
+        `select ${rpcQuery(actor, input)} as result`,
+      );
+      const result = rows[0].result;
+      assert.equal(
+        result.status ?? 200,
+        status,
+        JSON.stringify({ input, result }),
+      );
+      return result;
+    });
+  } finally {
+    await db.close();
+  }
+} else {
+  await withDatabase(async () => {
+    await verify();
+    await verifyVersions(call);
+  });
+}

@@ -201,6 +201,83 @@ export function roomAction(
     throw new RequestError("Document unavailable or access revoked.", 403);
   const role = String(membership.role);
   if (action === "sync") return synchronize(db, input, id, user, role, record);
+  if (
+    ["versions", "saveVersion", "previewVersion", "restoreVersion"].includes(
+      String(action),
+    )
+  ) {
+    if (role !== "editor" && role !== "owner")
+      throw new RequestError("Edit access required.", 403);
+    if (action === "versions")
+      return {
+        versions: db
+          .prepare(
+            "SELECT v.id,v.name,v.title,u.name AS author,v.createdAt FROM versions v JOIN users u ON u.id=v.userId WHERE v.roomId=? ORDER BY v.rowid DESC",
+          )
+          .all(id),
+      };
+    const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+    const versionId = field(input, "versionId").toLowerCase();
+    if (!uuid.test(versionId)) throw new RequestError("Invalid version ID.");
+    const version = db
+      .prepare("SELECT * FROM versions WHERE roomId=? AND id=?")
+      .get(id, versionId);
+    if (action === "saveVersion") {
+      const name = field(input, "name", 80);
+      if (version) {
+        if (version.userId !== user || version.name !== name)
+          throw new RequestError("Version ID already used.", 409);
+        return { ok: true };
+      }
+      if (
+        db
+          .prepare("SELECT 1 FROM versions WHERE roomId=? LIMIT 1 OFFSET 49")
+          .get(id)
+      )
+        throw new RequestError("Version limit reached (50).", 409);
+      db.prepare(
+        "INSERT INTO versions(roomId,id,userId,name,title,createdAt,state) SELECT id,?,?,?,title,?,state FROM rooms WHERE id=?",
+      ).run(versionId, user, name, now, id);
+      record("saved a version");
+      return { ok: true };
+    }
+    if (!version) throw new RequestError("Version unavailable.", 404);
+    const state = version.state as Uint8Array;
+    if (action === "previewVersion")
+      return { state: Buffer.from(state).toString("base64") };
+    const requestId = field(input, "requestId").toLowerCase();
+    if (!uuid.test(requestId))
+      throw new RequestError("Invalid restore request.");
+    const source = id;
+    const prior = db
+      .prepare(
+        "SELECT copyId FROM versionRestores WHERE roomId=? AND versionId=? AND userId=? AND requestId=?",
+      )
+      .get(source, versionId, user, requestId);
+    if (prior) return { roomId: prior.copyId };
+    // A separate room isolates the restored state from concurrent and offline writers.
+    id = randomBytes(6).toString("hex");
+    const title = Array.from("Copy of " + version.title)
+      .slice(0, 120)
+      .join("");
+    db.prepare("INSERT INTO rooms VALUES(?,?,NULL,?,?)").run(
+      id,
+      title,
+      now,
+      state,
+    );
+    db.prepare("INSERT INTO members VALUES(?,?,'owner')").run(id, user);
+    append(db, id, user, state);
+    db.prepare("INSERT INTO versionRestores VALUES(?,?,?,?,?)").run(
+      source,
+      versionId,
+      user,
+      requestId,
+      id,
+    );
+    record("restored a private copy");
+    return { roomId: id };
+  }
   if (action === "leave") {
     if (role === "owner") throw new RequestError("The owner cannot leave.");
     db.prepare(

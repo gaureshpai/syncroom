@@ -940,6 +940,36 @@ async function browserFlow(site, stats) {
     await body(a).filter({ hasText: "Hosted collaboration" }).waitFor();
     await b.getByRole("status").filter({ hasText: "Saved" }).waitFor();
     assert.equal(stats.slow, false);
+    const history = async (p) => {
+      await p
+        .locator("summary")
+        .filter({ hasText: /^File$/ })
+        .click();
+      await click(p, "Version history");
+    };
+    await history(b);
+    await b.getByLabel("Version name").fill("Hosted checkpoint");
+    await click(b, "Save version");
+    await b.getByRole("button", { name: "Hosted checkpoint" }).waitFor();
+    await click(b, "Close");
+    await history(a);
+    await click(a, "Hosted checkpoint");
+    await a.getByLabel("Text preview").waitFor();
+    assert.equal(
+      await a.getByLabel("Text preview").inputValue(),
+      "Hosted collaboration",
+    );
+    await click(a, "Restore as private copy");
+    const restored = a.getByRole("link", { name: "Open restored copy" });
+    await restored.waitFor();
+    const copyUrl = new URL(await restored.getAttribute("href"), site);
+    assert.equal(copyUrl.origin, site);
+    assert.notEqual(copyUrl.href, a.url());
+    const copyPage = await a.context().newPage();
+    await copyPage.goto(copyUrl.href);
+    await body(copyPage).filter({ hasText: "Hosted collaboration" }).waitFor();
+    await copyPage.close();
+    console.log("PASS hosted named version, peer preview and private restore");
     await a.reload();
     await body(a).filter({ hasText: "Hosted collaboration" }).waitFor();
     console.log(

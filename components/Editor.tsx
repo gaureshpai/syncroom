@@ -45,6 +45,7 @@ import {
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 import * as Y from "yjs";
 import "./editor.css";
+import { FindBar, FindHighlight } from "./FindBar";
 import { CompareDraft } from "./CompareDraft";
 
 type Peer = { clientId?: string; id: string; name: string; cursor?: unknown };
@@ -54,6 +55,7 @@ type Props = {
   title: string;
   readOnly: boolean;
   peers: Peer[];
+  onHistory?: () => void;
   onCursor: (
     cursor: { anchor: Y.RelativePosition; head: Y.RelativePosition } | null,
   ) => void;
@@ -149,7 +151,7 @@ const Cursors = Extension.create({
 });
 
 function exportDocument(editor: Editor, title: string, format: string) {
-  let content = editor.getText();
+  let content = editor.getText({ blockSeparator: "\n" });
   if (format === "html") {
     const doc = document.implementation.createHTMLDocument(title);
     doc.body.innerHTML = editor.getHTML();
@@ -170,6 +172,69 @@ function exportDocument(editor: Editor, title: string, format: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+type Command = [string, () => void];
+function CommandList({
+  label,
+  commands,
+}: {
+  label: string;
+  commands: Command[];
+}) {
+  const root = useRef<HTMLDetailsElement>(null);
+  return (
+    <details
+      ref={root}
+      name="document-commands"
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget))
+          e.currentTarget.open = false;
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.currentTarget.open = false;
+          e.currentTarget.querySelector("summary")?.focus();
+        }
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          e.currentTarget.open = true;
+          const items = Array.from(e.currentTarget.querySelectorAll("button"));
+          const i =
+            e.target instanceof HTMLButtonElement
+              ? items.indexOf(e.target)
+              : -1;
+          items[
+            i < 0
+              ? e.key === "ArrowDown"
+                ? 0
+                : items.length - 1
+              : (i + (e.key === "ArrowDown" ? 1 : -1) + items.length) %
+                items.length
+          ]?.focus();
+        }
+      }}
+    >
+      <summary>{label}</summary>
+      <div>
+        {commands.map(([name, run]) => (
+          <button
+            type="button"
+            key={name}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              if (root.current) {
+                root.current.open = false;
+                root.current.querySelector("summary")?.focus();
+              }
+              run();
+            }}
+          >
+            {name}
+          </button>
+        ))}
+      </div>
+    </details>
+  );
+}
 function Action({
   icon: Icon,
   label,
@@ -292,6 +357,7 @@ export default function RoomEditor({
   title,
   readOnly,
   peers,
+  onHistory,
   onCursor,
 }: Props) {
   const [comments, setComments] = useState(false);
@@ -326,6 +392,7 @@ export default function RoomEditor({
         TextAlign.configure({ types: ["paragraph", "heading"] }),
         Collaboration.configure({ document: doc, field: "content" }),
         Cursors,
+        FindHighlight,
       ],
     },
     [doc],
@@ -367,6 +434,29 @@ export default function RoomEditor({
     );
   }, [editor, peers]);
 
+  const [finding, setFinding] = useState(false);
+  function find() {
+    setFinding(true);
+    document.querySelector<HTMLInputElement>(".room-find input")?.select();
+  }
+  useEffect(() => {
+    function shortcut(e: KeyboardEvent) {
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.altKey &&
+        e.key.toLowerCase() === "f" &&
+        !document.querySelector("dialog[open]") &&
+        (editor?.isFocused ||
+          (e.target instanceof Element && e.target.closest(".room-editor")))
+      ) {
+        e.preventDefault();
+        setFinding(true);
+        document.querySelector<HTMLInputElement>(".room-find input")?.select();
+      }
+    }
+    document.addEventListener("keydown", shortcut);
+    return () => document.removeEventListener("keydown", shortcut);
+  }, [editor]);
   if (!editor || editor.isDestroyed) return null;
   const chain = () => editor.chain().focus();
   const style = editor.getAttributes("textStyle");
@@ -403,6 +493,75 @@ export default function RoomEditor({
   }
   return (
     <div className="room-editor">
+      <nav className="room-menus" aria-label="Document commands">
+        <CommandList
+          label="File"
+          commands={[
+            ["Download as HTML", () => exportDocument(editor, title, "html")],
+            [
+              "Download as plain text",
+              () => exportDocument(editor, title, "txt"),
+            ],
+            ["Print…", () => window.print()],
+            ...(onHistory ? [["Version history", onHistory] as Command] : []),
+          ]}
+        />
+        <CommandList
+          label="Edit"
+          commands={[
+            [readOnly ? "Find…" : "Find and replace…", find],
+            ...(!readOnly
+              ? ([
+                  ["Undo", () => chain().undo().run()],
+                  ["Redo", () => chain().redo().run()],
+                ] as Command[])
+              : []),
+          ]}
+        />
+        <CommandList
+          label="View"
+          commands={[
+            ["Toggle comments", () => setComments(!comments)],
+            ["Reset zoom", () => setZoom(100)],
+            [
+              "Zoom in",
+              () =>
+                setZoom(
+                  zoom === 75
+                    ? 90
+                    : zoom === 90
+                      ? 100
+                      : Math.min(200, zoom + 25),
+                ),
+            ],
+            [
+              "Zoom out",
+              () =>
+                setZoom(
+                  zoom === 100
+                    ? 90
+                    : zoom === 90
+                      ? 75
+                      : Math.max(50, zoom - 25),
+                ),
+            ],
+          ]}
+        />
+        {!readOnly && (
+          <CommandList
+            label="Format"
+            commands={[
+              ["Bold", () => chain().toggleBold().run()],
+              ["Italic", () => chain().toggleItalic().run()],
+              ["Underline", () => chain().toggleUnderline().run()],
+              [
+                "Clear formatting",
+                () => chain().unsetAllMarks().clearNodes().run(),
+              ],
+            ]}
+          />
+        )}
+      </nav>
       <fieldset className="room-tools" aria-label="Document tools">
         {!readOnly && (
           <>
@@ -598,6 +757,16 @@ export default function RoomEditor({
           </>
         )}
       </fieldset>
+      {finding && (
+        <FindBar
+          editor={editor}
+          readOnly={readOnly}
+          close={() => {
+            setFinding(false);
+            editor.commands.focus();
+          }}
+        />
+      )}{" "}
       <div className="room-body">
         <div className="room-scroll">
           <EditorContent

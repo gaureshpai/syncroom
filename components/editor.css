@@ -327,3 +327,80 @@
     box-shadow: none;
   }
 }
+
+.room-menus,
+.room-find {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 3px 16px;
+  font:
+    14px Arial,
+    sans-serif;
+}
+.room-menus details {
+  position: relative;
+}
+.room-menus summary,
+.room-menus button,
+.room-find button {
+  cursor: pointer;
+  color: inherit;
+  background: transparent;
+  list-style: none;
+  border: 0;
+  border-radius: 5px;
+  padding: 6px 9px;
+  font: inherit;
+}
+.room-menus summary:hover,
+.room-menus details[open] summary,
+.room-menus button:hover,
+.room-find button:enabled:hover {
+  background: #e1ebfc;
+}
+.room-menus details div {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 5;
+  min-width: 205px;
+  background: white;
+  padding: 5px;
+  box-shadow: 0 3px 10px #0003;
+  border-radius: 8px;
+}
+.room-menus button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 9px;
+}
+.room-find input[type="text"] {
+  width: 140px;
+  padding: 6px;
+  border: 1px solid #8993a5;
+  border-radius: 4px;
+}
+.room-find button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+@media (max-width: 440px) {
+  .room-menus details:nth-child(n + 3) div {
+    left: -90px;
+  }
+}
+@media screen {
+  .room-match {
+    background: #ffcf59;
+    color: #171717;
+  }
+}
+@media print {
+  .room-menus,
+  .room-find {
+    display: none;
+  }
+}

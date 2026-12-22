@@ -30,6 +30,18 @@ export function database() {
       userId TEXT REFERENCES users, createdAt TEXT NOT NULL, digest TEXT NOT NULL,
       payload BLOB NOT NULL, UNIQUE(roomId,digest)
     );
+    CREATE TABLE IF NOT EXISTS versions(
+      roomId TEXT NOT NULL REFERENCES rooms ON DELETE CASCADE,
+      id TEXT NOT NULL, userId TEXT NOT NULL REFERENCES users,
+      name TEXT NOT NULL, title TEXT NOT NULL, createdAt TEXT NOT NULL,
+      state BLOB NOT NULL, PRIMARY KEY(roomId,id)
+    );
+    CREATE TABLE IF NOT EXISTS versionRestores(
+      roomId TEXT NOT NULL, versionId TEXT NOT NULL, userId TEXT NOT NULL REFERENCES users,
+      requestId TEXT NOT NULL, copyId TEXT NOT NULL REFERENCES rooms ON DELETE CASCADE,
+      PRIMARY KEY(roomId,versionId,userId,requestId),
+      FOREIGN KEY(roomId,versionId) REFERENCES versions(roomId,id) ON DELETE CASCADE
+    );
     CREATE TABLE IF NOT EXISTS members(
       roomId TEXT REFERENCES rooms ON DELETE CASCADE, userId TEXT REFERENCES users,
       role TEXT CHECK(role IN ('owner','editor','viewer','removed')), PRIMARY KEY(roomId,userId)

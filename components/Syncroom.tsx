@@ -7,6 +7,9 @@ import { Files } from "./Files";
 import { InvitationEmail } from "./InvitationEmail";
 import { DeviceReport } from "./DeviceReport";
 
+const VersionHistory = dynamic(() => import("./VersionHistory"), {
+  ssr: false,
+});
 const Editor = dynamic(() => import("./Editor"), {
   ssr: false,
   loading: () => <div className="sr-empty">Loading editor…</div>,
@@ -877,7 +880,7 @@ function Workspace({ initial, user }: { initial: Room; user: User }) {
   const { doc, peers, onCursor, status, error, role } = useRoom(room.id, user);
   const { busy, run, alert } = useTask();
   const [modal, setModal] = useState<
-    "Share" | "Activity" | "Document details" | null
+    "Share" | "Activity" | "Version history" | "Document details" | null
   >(null);
   const owner = room.role === "owner";
   const viewer = (role || room.role) === "viewer";
@@ -945,7 +948,9 @@ function Workspace({ initial, user }: { initial: Room; user: User }) {
             }}
           />
           <div className="sr-meta">
-            <button onClick={() => setModal("Document details")}>File</button>
+            <button onClick={() => setModal("Document details")}>
+              Details
+            </button>
             <button onClick={() => setModal("Activity")}>Activity</button>
             <span role="status">
               {viewer ? "View only · " : ""}
@@ -989,6 +994,7 @@ function Workspace({ initial, user }: { initial: Room; user: User }) {
           readOnly={viewer}
           title={room.title}
           peers={peers}
+          onHistory={viewer ? undefined : () => setModal("Version history")}
           onCursor={onCursor}
         />
       ) : (
@@ -996,7 +1002,19 @@ function Workspace({ initial, user }: { initial: Room; user: User }) {
       )}
       {modal && (
         <Modal title={modal} close={() => setModal(null)}>
-          {modal === "Share" ? (
+          {modal === "Version history" ? (
+            viewer || !doc ? (
+              <p>Edit access required.</p>
+            ) : (
+              <VersionHistory
+                roomId={id}
+                expectedActorId={user.id}
+                saved={status === "Saved"}
+                request={request}
+                urlFor={urlFor}
+              />
+            )
+          ) : modal === "Share" ? (
             <Share room={room} user={user} update={setRoom} />
           ) : modal === "Activity" ? (
             <>

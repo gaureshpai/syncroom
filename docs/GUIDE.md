@@ -23,7 +23,19 @@ The [40-second walkthrough](Syncroom-demo.webm) shows an earlier local editor bu
 | Not saved · local draft | Storage failed and the server rejected the changes. Sync has stopped. Keep this tab open, use Download, verify the file, then reconcile with an authorized editor. Reloading loses the memory-only copy. |
 | Not saved | The host rejected the size. Preserve a local copy before closing. Reopen on a compatible host or recover the queued changes with the operator. |
 
-Use **Download** for an HTML or plain text copy. Use **Print** to print or save as PDF. These exports omit membership, live history and attachments. In hosted mode **File** lists room attachments. Uploads require edit access. Verify a download before relying on it.
+### Named versions and recovery
+
+Owners and editors can open **File → Version history**. Wait for **Saved**, enter a name and choose **Save version**. Each version captures the server's current title, formatted document and comments, including other people's synced edits. Offline edits still waiting to sync are excluded. Versions are manual and immutable, with a limit of 50 per document. Viewers cannot access history. Reopen the dialog to refresh the list.
+
+Select a version for a read-only text preview. **Restore as private copy** creates a new document owned by you. Open the restored copy from the link or dashboard. The original and its connected editors stay unchanged. The copy starts with no other members, password, attachments or earlier versions. A retry from the same preview reuses the copy while it exists. Deleting it clears that retry record. Reopening the preview starts a new request, so check the dashboard after a lost response. Deleting the original removes its history but keeps existing copies.
+
+SQLite creates the tables on startup. Hosted installations require the updated standalone-v2.sql schema and RPC before using history. A new version counts as activity for migration rollback checks.
+
+### Editing and downloads
+
+Use **Edit → Find and replace** or Ctrl/Cmd+F in the editor. Viewers can find only. Searches are literal within each text block and can match across formatting. Replace all supports up to 1,000 matches and 100,000 replacement characters (UTF-16 units). Plain text uses one newline between blocks, matching **Compare draft**. It omits formatting and comments.
+
+Use **Download** for an HTML or plain text copy. Use **Print** to print or save as PDF. These exports omit membership, live history and attachments. In hosted mode **Details** lists room attachments. Uploads require edit access. Verify a download before relying on it.
 
 ## Bring over an unsaved legacy draft
 

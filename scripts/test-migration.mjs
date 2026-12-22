@@ -177,6 +177,18 @@ async function rehearsal(append) {
   assert.equal(legacyTitle(rows[0].snapshot, history), "Offline revision");
   await untouched();
   const undo = rollback(append);
+  const roomId = await sql("select id from syncroom_v2_private.rooms");
+  const save = rpcQuery(owner, {
+    action: "saveVersion",
+    roomId,
+    name: "After migration",
+    versionId: crypto.randomUUID(),
+  });
+  // Run in the rollback transaction so the expected rejection also undoes the save.
+  await assert.rejects(
+    sql(undo.replace("begin;", "begin; select " + save + ";")),
+    /Target changed/,
+  );
   await assert.rejects(
     sql(
       undo.replace(

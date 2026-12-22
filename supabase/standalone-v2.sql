@@ -34,6 +34,24 @@ create table if not exists updates (
   primary key(room_id,version),
   unique(room_id, fingerprint)
 );
+create table if not exists named_versions (
+  room_id text references rooms on delete cascade,
+  id uuid not null,
+  name text not null check (length(name) between 1 and 80),
+  author_id uuid references auth.users(id) on delete set null,
+  created_at timestamptz not null default clock_timestamp(),
+  title text not null,
+  state bytea not null,
+  primary key(room_id,id)
+);
+alter table named_versions enable row level security;
+create table if not exists version_restores (
+  room_id text, version_id uuid, actor uuid references auth.users(id) on delete cascade,
+  request_id uuid, copy_id text not null references rooms on delete cascade,
+  primary key(room_id,version_id,actor,request_id),
+  foreign key(room_id,version_id) references named_versions(room_id,id) on delete cascade
+);
+alter table version_restores enable row level security;
 create table if not exists activity (
   id bigint generated always as identity primary key,
   room_id text not null references rooms on delete cascade,
@@ -136,6 +154,10 @@ declare
   -- A %ROWTYPE declaration takes a relation lock at function entry.
   -- Defer row shape resolution until after the shared cutover lock.
   doc record;
+  saved record;
+  saved_id uuid;
+  saved_name text;
+  copy_id text;
   incoming bytea;
   merged bytea;
   event_text text;
@@ -261,6 +283,65 @@ begin
     end if;
   end if;
   if my_role is null or my_role='removed' then return denied; end if;
+
+  -- The room lock above serializes saves, edits and role changes.
+  if op in ('versions','saveVersion','previewVersion','restoreVersion') then
+    if my_role not in ('owner','editor') then return denied; end if;
+    if op='versions' then
+      return jsonb_build_object('versions',coalesce((
+        select jsonb_agg(jsonb_build_object('id',v.id,'name',v.name,'title',v.title,
+          'author',coalesce(u.name,'Former member'),'createdAt',v.created_at)
+          order by v.created_at desc,v.id)
+        from named_versions v left join profiles u on u.id=v.author_id
+        where v.room_id=rid
+      ),'[]'));
+    end if;
+    if jsonb_typeof(p_input->'versionId') is distinct from 'string'
+      or p_input->>'versionId' !~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' then
+      return invalid;
+    end if;
+    saved_id := (p_input->>'versionId')::uuid;
+    select * into saved from named_versions where room_id=rid and id=saved_id;
+    if op='saveVersion' then
+      saved_name := regexp_replace(p_input->>'name','^[[:space:]]+|[[:space:]]+$','','g');
+      if jsonb_typeof(p_input->'name') is distinct from 'string'
+        or length(saved_name) not between 1 and 80 then return invalid; end if;
+      if saved.id is not null then
+        if saved.author_id is distinct from p_actor or saved.name<>saved_name then
+          return '{"error":"Version ID already used.","status":409}';
+        end if;
+        return '{"ok":true}';
+      end if;
+      if (select count(*) from named_versions where room_id=rid)>=50 then
+        return '{"error":"This document already has 50 saved versions.","status":409}';
+      end if;
+      insert into named_versions(room_id,id,name,author_id,title,state)
+        values(rid,saved_id,saved_name,p_actor,doc.title,doc.state);
+      -- Activity is included in the existing cutover rollback fingerprint.
+      insert into activity(room_id,actor,action) values(rid,p_actor,'saved a version');
+      return '{"ok":true}';
+    end if;
+    if saved.id is null then return '{"error":"Version not found.","status":404}'; end if;
+    if op='previewVersion' then
+      return jsonb_build_object('state',replace(encode(saved.state,'base64'),chr(10),''));
+    end if;
+    if jsonb_typeof(p_input->'requestId') is distinct from 'string'
+      or p_input->>'requestId' !~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' then
+      return invalid;
+    end if;
+    select vr.copy_id into copy_id from version_restores vr where vr.room_id=rid and
+      vr.version_id=saved_id and vr.actor=p_actor and vr.request_id=(p_input->>'requestId')::uuid;
+    if found then return jsonb_build_object('roomId',copy_id); end if;
+    copy_id := left(replace(gen_random_uuid()::text,'-',''),12);
+    insert into rooms(id,owner_id,title,state)
+      values(copy_id,p_actor,left('Copy of '||saved.title,120),saved.state);
+    insert into members(room_id,user_id,role) values(copy_id,p_actor,'owner');
+    insert into updates(room_id,version,actor,payload) values(copy_id,0,p_actor,saved.state);
+    insert into version_restores(room_id,version_id,actor,request_id,copy_id)
+      values(rid,saved_id,p_actor,(p_input->>'requestId')::uuid,copy_id);
+    insert into activity(room_id,actor,action) values(copy_id,p_actor,'restored a saved version');
+    return jsonb_build_object('roomId',copy_id);
+  end if;
 
   if op='sync' then
     if my_role='viewer' and p_input->>'writing'='true' then return denied; end if;

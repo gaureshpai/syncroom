@@ -234,7 +234,7 @@ test("password admission, title refresh, room isolation and deletion", async ({
   await expect(title).toHaveValue("Renamed team");
   await b.reload();
   await expect(b.getByLabel("Document title")).toHaveValue("Renamed team");
-  await button(a, "File").click();
+  await button(a, "Details").click();
   a.once("dialog", (d) => d.accept());
   await button(a, "Delete document").click();
   await expect(b.locator(editor)).toHaveCount(0);
@@ -589,7 +589,7 @@ test("offline report scopes records to the account and preserves the outbox", as
       .filter((k) => k.startsWith("syncroom:outbox:"))
       .sort();
   });
-  await button(page, "File").click();
+  await button(page, "Details").click();
   await page.getByText("Offline recovery", { exact: true }).click();
   await page.getByLabel("Device label").fill("laptop");
   const download = page.waitForEvent("download");
@@ -652,4 +652,138 @@ test("an oversized response preserves unsaved edits for recovery", async ({
   await page.reload();
   await expect(page.locator(editor)).toContainText("unsaved draft");
   await saved(page);
+});
+
+async function openHistory(page) {
+  await page
+    .locator("summary")
+    .filter({ hasText: /^File$/ })
+    .click();
+  await button(page, "Version history").click();
+  await expect(page.getByLabel("Version name")).toBeEnabled();
+}
+
+test("named versions survive offline peers and lost restore responses without changing the source", async ({
+  page: a,
+  browser,
+}) => {
+  await account(a, "historyowner");
+  const b = await account(await peerPage(browser), "historywriter");
+  const roomId = await create(a, "Source");
+  await invite(a, b, "editor");
+  await insert(b, "Before");
+  await expect(a.locator(editor)).toContainText("Before");
+  await saved(b);
+  await b.evaluate(() =>
+    Object.defineProperty(crypto, "randomUUID", { value: undefined }),
+  );
+  await openHistory(b);
+  await b.getByLabel("Version name").fill("Checkpoint");
+  await button(b, "Save version").click();
+  await expect(button(b, "Checkpoint")).toBeVisible();
+  await button(b, "Close").click();
+  const reconnect = await disconnectWriter(b);
+  await insert(b, " offline");
+  await insert(a, " later");
+  await saved(a);
+  await a.reload();
+  await expect(a.locator(editor)).toContainText("later");
+  await openHistory(a);
+  await button(a, "Checkpoint").click();
+  await expect(a.getByLabel("Text preview")).toHaveValue("Before");
+  let created;
+  await a.route("**/api/local", async (route) => {
+    if (
+      !created &&
+      route.request().postDataJSON()?.action === "restoreVersion"
+    ) {
+      const response = await route.fetch();
+      created = (await response.json()).roomId;
+      return route.abort();
+    }
+    await route.continue();
+  });
+  await button(a, "Restore as private copy").click();
+  await expect(a.locator("dialog [role=alert]")).toBeVisible();
+  expect(created).toBeTruthy();
+  await button(a, "Restore as private copy").click();
+  const link = a.getByRole("link", { name: "Open restored copy" });
+  await expect(link).toHaveAttribute("href", "/?room=" + created);
+  const copy = await a.context().newPage();
+  await copy.goto(base + "/?room=" + created);
+  await expect(copy.locator(editor)).toHaveText("Before");
+  await expect(copy.getByLabel("Document title")).toHaveValue("Copy of Source");
+  await button(a, "Close").click();
+  await reconnect();
+  await expect(a.locator(editor)).toContainText("offline");
+  await expect(b.locator(editor)).toContainText("later");
+  await copy.reload();
+  await expect(copy.locator(editor)).toHaveText("Before");
+  const denied = async (data) =>
+    expect(
+      (
+        await b.request.post(base + "/api/local", {
+          headers: { Origin: base },
+          data,
+        })
+      ).status(),
+    ).toBe(403);
+  await denied({ action: "room", roomId: created });
+  await button(a, "Share").click();
+  await setRole(a, "historywriter", "viewer");
+  await expect(b.locator(editor)).toHaveAttribute("contenteditable", "false");
+  for (const action of [
+    "versions",
+    "saveVersion",
+    "previewVersion",
+    "restoreVersion",
+  ])
+    await denied({ action, roomId });
+  await b
+    .locator("summary")
+    .filter({ hasText: /^Edit$/ })
+    .click();
+  await button(b, "Find…").click();
+  await expect(b.getByLabel("Find", { exact: true })).toBeVisible();
+  await expect(b.getByLabel("Replace with")).toHaveCount(0);
+});
+
+test("rich TXT round trip and collaborative find and replace", async ({
+  page: a,
+  browser,
+}) => {
+  await account(a, "textowner");
+  const b = await account(await peerPage(browser), "textreader");
+  await create(a, "Round trip");
+  await invite(a, b, "viewer");
+  await insert(a, "Alpha 🌎");
+  await a.keyboard.press("Enter");
+  await a.keyboard.press("Enter");
+  await a.keyboard.insertText("alpha");
+  await a.keyboard.press("Shift+Enter");
+  await a.keyboard.insertText("end");
+  await expect(b.locator(editor)).toContainText("end");
+  const pending = a.waitForEvent("download");
+  await a.getByLabel("Download", { exact: true }).selectOption("txt");
+  const chunks = [];
+  for await (const chunk of await (await pending).createReadStream())
+    chunks.push(chunk);
+  const buffer = Buffer.concat(chunks);
+  expect(buffer.toString()).toBe("Alpha 🌎\n\nalpha\nend");
+  await button(a, "Compare draft").click();
+  await a
+    .getByLabel("Local text export")
+    .setInputFiles({ name: "round.txt", mimeType: "text/plain", buffer });
+  await expect(a.getByText(/Text matches/)).toBeVisible();
+  await a.keyboard.press("Escape");
+  await a.locator(editor).click();
+  await a.keyboard.press("Control+f");
+  await a.getByLabel("Find", { exact: true }).fill("alpha");
+  await a.getByLabel("Replace with").fill("Beta");
+  await button(a, "Replace all").click();
+  await button(a, "Close find").click();
+  await expect(b.locator(editor)).toHaveText(/Beta.*Beta/s);
+  await saved(a);
+  await a.reload();
+  await expect(a.locator(editor)).toHaveText(/Beta.*Beta/s);
 });

@@ -193,6 +193,22 @@ export async function hostedPost(request: NextRequest, input: Input) {
     if (input.expectedActorId !== undefined && input.expectedActorId !== actor)
       throw new RequestError("Account changed. Reopen Syncroom.", 409);
     if (action === "sync") return NextResponse.json(await sync(actor, input));
+    if (
+      ["versions", "saveVersion", "previewVersion", "restoreVersion"].includes(
+        String(action),
+      )
+    ) {
+      return NextResponse.json(
+        await rpc(actor, {
+          action,
+          roomId,
+          versionId: input.versionId,
+          requestId: input.requestId,
+          name: typeof input.name === "string" ? input.name.trim() : undefined,
+        }),
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
     if (action === "emailInvite") {
       const { site } = settings();
       if (request.headers.get("origin") !== site)
