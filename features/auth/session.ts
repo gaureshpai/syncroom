@@ -25,6 +25,15 @@ export async function consumeAuthCallback(
   }
   const rejected = url.searchParams.has("error") || hash.has("error");
   if (rejected || (!key && (access !== null || refresh !== null))) {
+    const cancelled =
+      !code &&
+      !access &&
+      !refresh &&
+      !recovery &&
+      (url.searchParams.get("error") ?? hash.get("error")) ===
+        "access_denied" &&
+      !url.searchParams.has("error_code") &&
+      !hash.has("error_code");
     url.searchParams.delete("code");
     for (const parameter of [
       "type",
@@ -35,6 +44,8 @@ export async function consumeAuthCallback(
       url.searchParams.delete(parameter);
     url.hash = "";
     replace(`${url.pathname}${url.search}`);
+    if (cancelled)
+      throw new Error("Sign-in was cancelled. Try again or use email.");
     throw new Error(
       rejected
         ? "Sign-in link is invalid or expired. Request a new link."

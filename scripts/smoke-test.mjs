@@ -12,6 +12,7 @@ const page = (
       "features/rooms/api.ts",
       "features/invites/client.ts",
       "features/auth/auth-screen.tsx",
+      "features/auth/google.ts",
       "features/auth/session.ts",
       "features/auth/use-auth-session.ts",
     ].map(read),
@@ -97,8 +98,9 @@ const checks = [
     "password auth",
     page.includes("signInWithPassword") &&
       page.includes("signUp") &&
-      page.includes("toLowerCase().includes") &&
-      /Email verification is only\s+required/.test(page),
+      page.includes("resetPasswordForEmail") &&
+      page.includes("signInWithOAuth") &&
+      page.includes("skipBrowserRedirect: true"),
   ],
   [
     "Yjs CRDT room",

@@ -8,7 +8,7 @@ test("signed-out users cannot edit and retired/server APIs fail explicitly", asy
   await backend().attach(page);
   await page.goto("/");
   await expect(
-    page.getByRole("heading", { name: "Sign in before you start a room." }),
+    page.getByRole("heading", { name: "Welcome back" }),
   ).toBeVisible();
   await expect(page.getByLabel("Document content")).toHaveCount(0);
   expect((await request.get("/api/rooms/abcdefgh")).status()).toBe(410);

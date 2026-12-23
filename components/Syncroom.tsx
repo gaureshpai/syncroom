@@ -1,4 +1,12 @@
 "use client";
+import {
+  Brand,
+  FileIcon,
+  Avatar,
+  AuthFrame,
+  GoogleLabel,
+  EmailDivider,
+} from "./auth-frame";
 
 import dynamic from "next/dynamic";
 import { type ReactNode, useEffect, useRef, useState } from "react";
@@ -61,36 +69,6 @@ function useTask() {
       </p>
     ),
   };
-}
-
-function FileIcon() {
-  return (
-    <svg width="32" height="38" viewBox="0 0 32 38" aria-hidden="true">
-      <path
-        d="M1 4Q1 0 5 0H20L31 11V34Q31 38 27 38H5Q1 38 1 34Z"
-        fill="#2368df"
-      />
-      <path d="M20 0V9Q20 11 22 11H31" fill="#a6ceff" />
-      <path stroke="white" strokeWidth="2" d="M8 17H24M8 22H24M8 27H19" />
-    </svg>
-  );
-}
-
-function Brand() {
-  return (
-    <a className="sr-brand" href="/">
-      <FileIcon />
-      Syncroom
-    </a>
-  );
-}
-
-function Avatar({ name, color }: { name: string; color?: string }) {
-  return (
-    <span className="sr-avatar" style={{ backgroundColor: color }} title={name}>
-      {name.trim().charAt(0).toUpperCase()}
-    </span>
-  );
 }
 
 function Modal({
@@ -172,106 +150,103 @@ function PasswordRecovery({ back }: { back?: () => void }) {
   const [sent, setSent] = useState(false);
   const { busy, run, alert } = useTask();
   return (
-    <main className="sr-auth">
-      <section className="sr-auth-main">
-        <Brand />
-        <form
-          className="sr-fields"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const fields = new FormData(event.currentTarget);
+    <AuthFrame>
+      <form
+        className="sr-fields"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const fields = new FormData(event.currentTarget);
+          run(async () => {
+            if (reset) {
+              const password = fields.get("password");
+              if (password !== fields.get("confirm"))
+                throw new Error("The passwords do not match.");
+              await request("resetPassword", { password });
+              history.replaceState(null, "", "/#password-changed");
+              location.reload();
+            } else {
+              await request("recover", { email: fields.get("email") });
+              setSent(true);
+            }
+          });
+        }}
+      >
+        <h1>
+          {reset
+            ? "Choose a new password"
+            : sent
+              ? "Check your email"
+              : "Reset your password"}
+        </h1>
+        {reset ? (
+          <>
+            <label>
+              New password
+              <input
+                type="password"
+                name="password"
+                autoComplete="new-password"
+                required
+                minLength={8}
+                maxLength={256}
+                placeholder="At least 8 characters"
+              />
+            </label>
+            <label>
+              Confirm new password
+              <input
+                type="password"
+                name="confirm"
+                autoComplete="new-password"
+                required
+                minLength={8}
+                maxLength={256}
+              />
+            </label>
+          </>
+        ) : sent ? (
+          <p role="status">
+            If an account matches that email, you’ll receive a reset link. Open
+            it in this browser.
+          </p>
+        ) : (
+          <label>
+            Email
+            <input
+              type="email"
+              name="email"
+              autoComplete="email"
+              required
+              maxLength={254}
+            />
+          </label>
+        )}
+        {alert}
+        {!sent && (
+          <button className="sr-primary" disabled={busy}>
+            {busy
+              ? "Please wait…"
+              : reset
+                ? "Update password"
+                : "Send reset link"}
+          </button>
+        )}
+        <button
+          className="sr-link"
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            if (back) return back();
             run(async () => {
-              if (reset) {
-                const password = fields.get("password");
-                if (password !== fields.get("confirm"))
-                  throw new Error("The passwords do not match.");
-                await request("resetPassword", { password });
-                history.replaceState(null, "", "/#password-changed");
-                location.reload();
-              } else {
-                await request("recover", { email: fields.get("email") });
-                setSent(true);
-              }
+              await request("logout");
+              location.replace("/");
             });
           }}
         >
-          <h1>
-            {reset
-              ? "Choose a new password"
-              : sent
-                ? "Check your email"
-                : "Reset your password"}
-          </h1>
-          {reset ? (
-            <>
-              <label>
-                New password
-                <input
-                  type="password"
-                  name="password"
-                  autoComplete="new-password"
-                  required
-                  minLength={8}
-                  maxLength={256}
-                  placeholder="At least 8 characters"
-                />
-              </label>
-              <label>
-                Confirm new password
-                <input
-                  type="password"
-                  name="confirm"
-                  autoComplete="new-password"
-                  required
-                  minLength={8}
-                  maxLength={256}
-                />
-              </label>
-            </>
-          ) : sent ? (
-            <p role="status">
-              If an account matches that email, you’ll receive a reset link.
-              Open it in this browser.
-            </p>
-          ) : (
-            <label>
-              Email
-              <input
-                type="email"
-                name="email"
-                autoComplete="email"
-                required
-                maxLength={254}
-              />
-            </label>
-          )}
-          {alert}
-          {!sent && (
-            <button className="sr-primary" disabled={busy}>
-              {busy
-                ? "Please wait…"
-                : reset
-                  ? "Update password"
-                  : "Send reset link"}
-            </button>
-          )}
-          <button
-            className="sr-link"
-            type="button"
-            disabled={busy}
-            onClick={() => {
-              if (back) return back();
-              run(async () => {
-                await request("logout");
-                location.replace("/");
-              });
-            }}
-          >
-            Back to sign in
-          </button>
-        </form>
-      </section>
-    </main>
+          Back to sign in
+        </button>
+      </form>
+    </AuthFrame>
   );
 }
 
@@ -294,186 +269,156 @@ function Auth({
   if (hosted && forgot)
     return <PasswordRecovery back={() => setForgot(false)} />;
   return (
-    <main className="sr-auth">
-      <section className="sr-auth-main">
-        <Brand />
-        <form
-          className="sr-fields"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const form = event.currentTarget;
-            const fields = Object.fromEntries(new FormData(form));
-            run(async () => {
-              const result = await request<{ verificationRequired?: boolean }>(
-                signup ? "signup" : "login",
-                hosted ? { ...fields, next } : fields,
-              );
-              if (result.verificationRequired) {
-                setVerification(String(fields.email));
-                form.reset();
-                setSignup(false);
-                return;
-              }
-              location.reload();
-            });
-          }}
-        >
-          <div>
-            <h1>{signup ? "Create your account" : "Welcome back"}</h1>
-            <p>
-              {hosted && invite
-                ? "Use the email address that received this invitation."
-                : invite
-                  ? "Sign in or create an account to accept your invitation."
-                  : signup
-                    ? "Start writing with your team."
-                    : "Sign in to access your documents."}
-            </p>
-          </div>
-          {hosted && location.hash === "#password-changed" && (
-            <p role="status">
-              Password updated. Sign in with your new password.
-            </p>
-          )}
-          {hosted && location.hash === "#local-signout" && (
-            <div role="alert" className="sr-error">
-              Signed out in this browser. Supabase couldn’t confirm that the
-              session was revoked.
-            </div>
-          )}
-          {verification ? (
-            <div role="status">
-              <strong>Check your email</strong>
-              <p>
-                Open the confirmation link sent to {verification} in this
-                browser. If you verified on another device, sign in here.
-              </p>
-            </div>
-          ) : (
-            callbackError && (
-              <div role="alert" className="sr-error">
-                We couldn’t finish signing you in. If your email is verified,
-                sign in below. Otherwise, reopen your link in the browser where
-                you started.
-              </div>
-            )
-          )}
-          {hosted && (
-            <button
-              className="sr-secondary"
-              type="button"
-              disabled={busy}
-              onClick={() =>
-                run(async () => {
-                  const { url } = await request<{ url: string }>("google", {
-                    next,
-                  });
-                  location.assign(url);
-                })
-              }
-            >
-              Continue with Google
-            </button>
-          )}
-          {signup && (
-            <label>
-              Name
-              <input
-                name="name"
-                autoComplete="name"
-                required
-                maxLength={80}
-                placeholder="Your name"
-              />
-            </label>
-          )}
-          <label>
-            Email
-            <input
-              type="email"
-              name="email"
-              required
-              autoComplete="email"
-              placeholder="you@example.com"
-            />
-          </label>
-          <label>
-            Password
-            <input
-              type="password"
-              name="password"
-              minLength={hosted && !signup ? 1 : 8}
-              maxLength={256}
-              autoComplete={signup ? "new-password" : "current-password"}
-              required
-              placeholder={
-                signup ? "At least 8 characters" : "Enter your password"
-              }
-            />
-          </label>
-          {alert}
-          <button disabled={busy} className="sr-primary">
-            {busy ? "Please wait…" : signup ? "Create account" : "Sign in"}
-          </button>
-          {hosted && !signup && (
-            <button
-              type="button"
-              className="sr-link"
-              disabled={busy}
-              onClick={() => setForgot(true)}
-            >
-              Forgot password?
-            </button>
-          )}
-          <div className="sr-switch">
-            {signup ? "Already have an account?" : "New to Syncroom?"}{" "}
-            <button
-              type="button"
-              className="sr-link"
-              disabled={busy}
-              onClick={() => {
-                setSignup(!signup);
-                setVerification("");
-              }}
-            >
-              {signup ? "Sign in" : "Create account"}
-            </button>
-          </div>
-          {showDrafts && (
-            <small>
-              <a href="/about">About Syncroom</a> ·{" "}
-              <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a>
-            </small>
-          )}
-        </form>
-      </section>
-      <aside aria-hidden="true" className="sr-scene">
-        <div className="sr-sheet">
-          <div className="sr-row">
-            <FileIcon /> <span>Design notes</span>
-            <Avatar name="Mia" />
-            <Avatar name="Alex" color="#ab4c17" />
-          </div>
-          <h2>
-            Summer <mark>field guide</mark>
-            <i>Mia</i>
-          </h2>
-          <div className="sr-art">
-            <svg viewBox="0 0 340 134" width="100%">
-              <circle cx="254" cy="44" r="26" fill="#ffbd42" />
-              <path fill="#81b5f7" d="M0 74Q64 12 132 71T340 60V134H0Z" />
-              <path fill="#346ce0" d="M0 108Q38 126 124 82T340 102V134H0Z" />
-              <path fill="#064d48" d="M0 90Q68 73 156 117T340 78V134H0Z" />
-            </svg>
-          </div>
-          <div className="sr-lines" />
-          <div className="sr-lines" />
-          <div className="sr-lines">
-            <i>Alex</i>
-          </div>
+    <AuthFrame>
+      <form
+        className="sr-fields"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const form = event.currentTarget;
+          const fields = Object.fromEntries(new FormData(form));
+          run(async () => {
+            const result = await request<{ verificationRequired?: boolean }>(
+              signup ? "signup" : "login",
+              hosted ? { ...fields, next } : fields,
+            );
+            if (result.verificationRequired) {
+              setVerification(String(fields.email));
+              form.reset();
+              setSignup(false);
+              return;
+            }
+            location.reload();
+          });
+        }}
+      >
+        <div>
+          <h1>{signup ? "Create your account" : "Welcome back"}</h1>
+          <p>
+            {hosted && invite
+              ? "Use the email address that received this invitation."
+              : invite
+                ? "Sign in or create an account to accept your invitation."
+                : signup
+                  ? "Start writing with your team."
+                  : "Sign in to access your documents."}
+          </p>
         </div>
-      </aside>
-    </main>
+        {hosted && location.hash === "#password-changed" && (
+          <p role="status">Password updated. Sign in with your new password.</p>
+        )}
+        {hosted && location.hash === "#local-signout" && (
+          <div role="alert" className="sr-error">
+            Signed out in this browser. Supabase couldn’t confirm that the
+            session was revoked.
+          </div>
+        )}
+        {verification ? (
+          <div role="status">
+            <strong>Check your email</strong>
+            <p>
+              Open the confirmation link sent to {verification} in this browser.
+              If you verified on another device, sign in here.
+            </p>
+          </div>
+        ) : (
+          callbackError && (
+            <div role="alert" className="sr-error">
+              We couldn’t finish signing you in. If your email is verified, sign
+              in below. Otherwise, reopen your link in the browser where you
+              started.
+            </div>
+          )
+        )}
+        {hosted && (
+          <button
+            className="sr-secondary"
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              run(async () => {
+                const { url } = await request<{ url: string }>("google", {
+                  next,
+                });
+                location.assign(url);
+              })
+            }
+          >
+            <GoogleLabel />
+          </button>
+        )}
+        {hosted && <EmailDivider />}
+        {signup && (
+          <label>
+            Name
+            <input
+              name="name"
+              autoComplete="name"
+              required
+              maxLength={80}
+              placeholder="Your name"
+            />
+          </label>
+        )}
+        <label>
+          Email
+          <input
+            type="email"
+            name="email"
+            required
+            autoComplete="email"
+            placeholder="you@example.com"
+          />
+        </label>
+        <label>
+          Password
+          <input
+            type="password"
+            name="password"
+            minLength={hosted && !signup ? 1 : 8}
+            maxLength={256}
+            autoComplete={signup ? "new-password" : "current-password"}
+            required
+            placeholder={
+              signup ? "At least 8 characters" : "Enter your password"
+            }
+          />
+        </label>
+        {alert}
+        <button disabled={busy} className="sr-primary">
+          {busy ? "Please wait…" : signup ? "Create account" : "Sign in"}
+        </button>
+        {hosted && !signup && (
+          <button
+            type="button"
+            className="sr-link"
+            disabled={busy}
+            onClick={() => setForgot(true)}
+          >
+            Forgot password?
+          </button>
+        )}
+        <div className="sr-switch">
+          {signup ? "Already have an account?" : "New to Syncroom?"}{" "}
+          <button
+            type="button"
+            className="sr-link"
+            disabled={busy}
+            onClick={() => {
+              setSignup(!signup);
+              setVerification("");
+            }}
+          >
+            {signup ? "Sign in" : "Create account"}
+          </button>
+        </div>
+        {showDrafts && (
+          <small>
+            <a href="/about">About Syncroom</a> · <a href="/privacy">Privacy</a>{" "}
+            · <a href="/terms">Terms</a>
+          </small>
+        )}
+      </form>
+    </AuthFrame>
   );
 }
 

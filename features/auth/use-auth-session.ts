@@ -1,3 +1,4 @@
+import { finishGoogle } from "./google";
 import type { SupabaseClient, User } from "@supabase/supabase-js";
 import { useEffect, useState } from "react";
 import { errorMessage } from "../rooms/api";
@@ -30,6 +31,7 @@ export function useAuthSession(client: SupabaseClient | null) {
     });
     void (async () => {
       try {
+        const code = new URL(location.href).searchParams.get("code");
         const recovery = await consumeAuthCallback(
           client,
           window.location.href,
@@ -39,12 +41,23 @@ export function useAuthSession(client: SupabaseClient | null) {
         const result = await client.auth.getSession();
         if (result.error) throw result.error;
         if (!cancelled) {
+          finishGoogle(
+            Boolean(
+              code &&
+                !recovery &&
+                result.data.session &&
+                beforeSession === revision,
+            ),
+          );
           if (beforeSession === revision)
             setUser(result.data.session?.user ?? null);
           if (recovery && result.data.session) setRecovering(true);
         }
       } catch (error) {
-        if (!cancelled) setError(errorMessage(error));
+        if (!cancelled) {
+          finishGoogle(false);
+          setError(errorMessage(error));
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
