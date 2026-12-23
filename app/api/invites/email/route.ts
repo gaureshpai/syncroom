@@ -1,8 +1,12 @@
+import { siteMode, unavailable } from "../../../../lib/site-mode";
+import { retired } from "../../../../app/api/retired";
 import { createClient } from "@supabase/supabase-js";
 import { createInviteHandler } from "../../../../features/invites/server";
 import { siteUrl } from "../../../../lib/site-url";
 
 export async function POST(request: Request) {
+  const mode = siteMode();
+  if (mode !== "legacy") return mode === "editor" ? retired() : unavailable();
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const publicKey =
     process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||

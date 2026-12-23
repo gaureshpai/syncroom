@@ -1,5 +1,7 @@
 # Free Yjs, CRDT, WebSocket, and persistence setup
 
+This document covers legacy mode. For the integrated word editor see [site modes](../README.md#site-modes) and [editor architecture](ARCHITECTURE.md).
+
 Syncroom uses Supabase as the free hosted WebSocket and persistence layer. The
 `@supabase-labs/y-supabase` provider uses Supabase Realtime broadcasts for live
 Yjs updates. The authenticated server validates and appends immutable Yjs deltas
@@ -9,7 +11,7 @@ in Supabase Postgres.
 
 1. Create a free Supabase project.
 2. Open the Supabase SQL editor.
-3. Run [`supabase/schema.sql`](supabase/schema.sql).
+3. Run [`supabase/schema.sql`](../supabase/schema.sql).
 4. Copy the project URL and publishable key from **Project Settings**, **API**.
 5. Create `.env.local`:
 
@@ -27,7 +29,7 @@ room with its code and password. The editor remains locked until the room is
 authorized, the authenticated server append-readiness check succeeds, and the
 Realtime provider reports `synced`. Missing server credentials or SQL keeps editing
 disabled. Run the entire `supabase/schema.sql` for fresh or existing databases (includes upgrades 001–008); follow
-[the rollout runbook](docs/ROLLOUT.md) for backup, staging and coordinated cutover.
+[the rollout runbook](ROLLOUT.md) for backup, staging and coordinated cutover.
 
 ## Deploy to Vercel
 

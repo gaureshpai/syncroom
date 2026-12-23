@@ -1,6 +1,9 @@
 import { configuredSiteUrl } from "../lib/site-url";
 import type { Metadata } from "next";
+import { connection } from "next/server";
+import { siteMode } from "../lib/site-mode";
 import "./globals.css";
+import "./editor.css";
 
 const metadataOrigin = configuredSiteUrl();
 
@@ -36,11 +39,12 @@ export const metadata: Metadata = {
   },
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
+  await connection();
   return (
-    <html lang="en">
+    <html lang="en" data-site={siteMode()}>
       <body>{children}</body>
     </html>
   );

@@ -1,3 +1,5 @@
+import { siteMode, unavailable } from "../../../../../lib/site-mode";
+import { retired } from "../../../../../app/api/retired";
 import {
   createRoomUpdateHandler,
   createRoomUpdateReadinessHandler,
@@ -7,6 +9,8 @@ export async function POST(
   request: Request,
   context: { params: Promise<{ roomId: string }> },
 ) {
+  const mode = siteMode();
+  if (mode !== "legacy") return mode === "editor" ? retired() : unavailable();
   const { roomId } = await context.params;
   return createRoomUpdateHandler({
     url: process.env.NEXT_PUBLIC_SUPABASE_URL,
@@ -19,6 +23,8 @@ export async function GET(
   request: Request,
   context: { params: Promise<{ roomId: string }> },
 ) {
+  const mode = siteMode();
+  if (mode !== "legacy") return mode === "editor" ? retired() : unavailable();
   const { roomId } = await context.params;
   return createRoomUpdateReadinessHandler({
     url: process.env.NEXT_PUBLIC_SUPABASE_URL,

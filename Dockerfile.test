@@ -1,0 +1,16 @@
+FROM syncroom-root-deps:node24 AS verification
+# Refuse stale workspace dependencies even when the image tag is reused.
+RUN --network=none mkdir -p /tmp/inputs/sync-server \
+    && cp package.json pnpm-lock.yaml pnpm-workspace.yaml /tmp/inputs/ \
+    && cp sync-server/package.json /tmp/inputs/sync-server/
+COPY . .
+RUN --network=none node --input-type=module -e "import fs from 'node:fs'; import assert from 'node:assert/strict'; \
+  const read = f => fs.readFileSync(f,'utf8').replaceAll('\\r\\n','\\n').trimEnd(); \
+  for(const f of ['pnpm-lock.yaml','pnpm-workspace.yaml','package.json','sync-server/package.json']) \
+    assert.ok(read(f)===read('/tmp/inputs/'+f),f+' changed. Rebuild dependencies.');"
+ENV pnpm_config_verify_deps_before_run=false pnpm_config_offline=true
+RUN --network=none pnpm check && pnpm test:editor-unit && pnpm build
+ENV NODE_ENV=production SYNCROOM_SITE_MODE=editor SYNCROOM_BACKEND=sqlite SYNCROOM_DB=/data/syncroom.sqlite
+RUN --network=none mkdir /data && chown node:node /data /app
+USER node
+CMD ["node","node_modules/next/dist/bin/next","start","--hostname","127.0.0.1","--port","3000"]

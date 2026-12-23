@@ -1,0 +1,21 @@
+FROM node:24-bookworm-slim AS dependencies
+WORKDIR /app
+ENV NEXT_TELEMETRY_DISABLED=1 \
+    pnpm_config_registry=https://registry.npmjs.org/ \
+    pnpm_config_frozen_lockfile=true \
+    pnpm_config_ignore_scripts=true \
+    pnpm_config_fetch_timeout=1200000
+
+# Supply the unpacked, verified pnpm package as the pnpm-tool build context.
+# Do not invoke Corepack or install another package manager from the network.
+COPY --from=pnpm-tool / /opt/pnpm/
+RUN --network=none node -e "require('node:assert/strict').equal(require('/opt/pnpm/package.json').version, '11.25.0')" \
+    && printf '%s\n' '#!/bin/sh' 'exec node /opt/pnpm/bin/pnpm.mjs "$@"' > /usr/local/bin/pnpm \
+    && chmod +x /usr/local/bin/pnpm \
+    && test "$(pnpm --version)" = "11.25.0"
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY sync-server/package.json ./sync-server/
+RUN --network=none test "$(pnpm config get registry)" = "https://registry.npmjs.org/" \
+    && test "$(pnpm config get frozen-lockfile)" = true \
+    && test "$(pnpm config get ignore-scripts)" = true
+RUN pnpm install
