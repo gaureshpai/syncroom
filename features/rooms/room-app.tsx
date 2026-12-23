@@ -53,7 +53,14 @@ function RoomApplication() {
     }
   }, [userId, queryClient]);
   useEffect(() => {
-    if (!supabase || !userId || typeof window === "undefined") return;
+    if (
+      authLoading ||
+      recovering ||
+      !supabase ||
+      !userId ||
+      typeof window === "undefined"
+    )
+      return;
     const params = new URLSearchParams(window.location.search);
     const token = params.get("inviteToken");
     if (!token) return;
@@ -74,7 +81,7 @@ function RoomApplication() {
     return () => {
       cancelled = true;
     };
-  }, [supabase, userId]);
+  }, [authLoading, recovering, supabase, userId]);
 
   if (authLoading) return <LoadingScreen label="Checking your sign in" />;
   if (!supabase) return <AuthScreen unavailable />;

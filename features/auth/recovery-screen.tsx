@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { getSupabaseBrowserClient } from "../../lib/supabase";
-import { Button, Card, Input, Label } from "../../components/ui";
+import { AuthFrame } from "../../components/auth-frame";
 import { errorMessage } from "../rooms/api";
 
 export function RecoveryScreen({ onDone }: { onDone: () => void }) {
@@ -24,30 +24,32 @@ export function RecoveryScreen({ onDone }: { onDone: () => void }) {
     }
   }
   return (
-    <main className="auth-screen">
-      <Card className="auth-card">
+    <AuthFrame>
+      <form className="sr-fields" onSubmit={submit}>
         <h1>Choose a new password</h1>
-        <form onSubmit={submit}>
-          <Label htmlFor="new-password">New password</Label>
-          <Input
-            id="new-password"
-            type="password"
-            autoComplete="new-password"
-            minLength={8}
-            required
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-          />
-          <Button type="submit" disabled={busy || password.length < 8}>
-            {busy ? "Updating" : "Update password"}
-          </Button>
-          {error && (
-            <p role="alert" className="inline-error">
-              {error}
-            </p>
-          )}
-        </form>
-      </Card>
-    </main>
+        <label htmlFor="new-password">New password</label>
+        <input
+          id="new-password"
+          type="password"
+          autoComplete="new-password"
+          minLength={8}
+          required
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+        />
+        <button
+          className="sr-primary"
+          type="submit"
+          disabled={busy || password.length < 8}
+        >
+          {busy ? "Updating" : "Update password"}
+        </button>
+        {error && (
+          <p role="alert" className="inline-error">
+            {error}
+          </p>
+        )}
+      </form>
+    </AuthFrame>
   );
 }

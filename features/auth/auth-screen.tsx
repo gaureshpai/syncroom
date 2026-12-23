@@ -1,9 +1,15 @@
 "use client";
 import { useEffect, useState } from "react";
+import {
+  AuthFrame,
+  EmailDivider,
+  GoogleLabel,
+} from "../../components/auth-frame";
 import { getSupabaseBrowserClient } from "../../lib/supabase";
-import { Badge, Button, Card, Input, Label } from "../../components/ui";
-import { siteUrl } from "../../lib/site-url";
 import { errorMessage } from "../rooms/api";
+import { googleOrigin, startGoogle } from "./google";
+
+type Mode = "login" | "signup" | "reset";
 
 export function AuthScreen({
   unavailable = false,
@@ -12,190 +18,226 @@ export function AuthScreen({
   unavailable?: boolean;
   callbackError?: string;
 }) {
-  // Auth actions run in the browser and use its actual origin. Server render
-  // must not invent a localhost redirect or require invitation configuration.
-  const authRedirectUrl =
-    typeof window === "undefined" ? "" : siteUrl(window.location.origin);
   const supabase = getSupabaseBrowserClient();
+  const [mode, setMode] = useState<Mode>("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [status, setStatus] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [sentEmail, setSentEmail] = useState("");
-  const [secondsLeft, setSecondsLeft] = useState(300);
+  const [error, setError] = useState(callbackError);
+  const [busy, setBusy] = useState<"google" | "email" | null>(null);
+  const [sent, setSent] = useState(false);
+  const signup = mode === "signup";
+  const reset = mode === "reset";
+  const canonical =
+    typeof window === "undefined"
+      ? null
+      : googleOrigin(process.env.NEXT_PUBLIC_SITE_URL, location.origin);
   useEffect(() => {
-    if (!sentEmail) return;
-    const timer = window.setInterval(() => {
-      setSecondsLeft((current) => Math.max(0, current - 1));
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [sentEmail]);
-  async function submitAuth(event: React.FormEvent) {
+    setError(callbackError);
+  }, [callbackError]);
+  useEffect(() => {
+    const resume = () => setBusy(null);
+    window.addEventListener("pageshow", resume);
+    return () => window.removeEventListener("pageshow", resume);
+  }, []);
+  function change(next: Mode) {
+    setMode(next);
+    setSent(false);
+    setPassword("");
+    setError("");
+  }
+  async function google() {
+    if (!supabase || busy) return;
+    setBusy("google");
+    setError("");
+    try {
+      await startGoogle(supabase);
+    } catch {
+      setBusy(null);
+      setError("Couldn’t start Google sign-in. Try again or use email.");
+    }
+  }
+  async function submit(event: React.FormEvent) {
     event.preventDefault();
-    if (!supabase || busy || !email.includes("@") || password.length < 8)
-      return;
-    setBusy(true);
-    setStatus("");
+    if (!supabase || busy) return;
+    setBusy("email");
+    setError("");
+    const address = email.trim();
     try {
-      const result = await supabase.auth.signInWithPassword({
-        email: email.trim(),
-        password,
-      });
-      if (!result.error) {
-        setStatus("Signed in.");
-        return;
-      }
-      if (
-        result.error.message.toLowerCase().includes("invalid login credentials")
-      ) {
-        const created = await supabase.auth.signUp({
-          email: email.trim(),
-          password,
-          options: { emailRedirectTo: authRedirectUrl },
+      if (reset) {
+        const result = await supabase.auth.resetPasswordForEmail(address, {
+          redirectTo: location.origin + "/?type=recovery",
         });
-        if (created.error) throw created.error;
-        if (created.data.session) {
-          setStatus("Signed in.");
-          return;
+        if (result.error) throw result.error;
+        setSent(true);
+      } else if (signup) {
+        const result = await supabase.auth.signUp({
+          email: address,
+          password,
+          options: { emailRedirectTo: location.origin },
+        });
+        if (result.error) throw result.error;
+        if (!result.data.session) {
+          setPassword("");
+          setSent(true);
         }
-        const isNewUser = (created.data.user?.identities?.length ?? 0) > 0;
-        if (isNewUser) {
-          setSentEmail(email.trim());
-          setSecondsLeft(300);
-          return;
-        }
+      } else {
+        const result = await supabase.auth.signInWithPassword({
+          email: address,
+          password,
+        });
+        if (result.error) throw result.error;
       }
-      setStatus(result.error.message);
-    } catch (error) {
-      setStatus(errorMessage(error));
+    } catch (e) {
+      setError(errorMessage(e));
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   }
-  async function resetPassword() {
-    if (!supabase || !email.includes("@")) {
-      setStatus("Enter your email address first.");
-      return;
-    }
-    setBusy(true);
-    try {
-      const { error } = await supabase.auth.resetPasswordForEmail(
-        email.trim(),
-        { redirectTo: `${authRedirectUrl}/?type=recovery` },
-      );
-      if (error) throw error;
-      setStatus("Check your inbox for a password reset link.");
-    } catch (error) {
-      setStatus(errorMessage(error));
-    } finally {
-      setBusy(false);
-    }
-  }
-
   return (
-    <main className="auth-screen">
-      <Card className="auth-card">
-        <span className="brand-mark">◒</span>
-        <span className="eyebrow">Private collaborative rooms</span>
-        <h1>Sign in before you start a room.</h1>
-        <p className="auth-intro">
-          Create your account once, verify your email once, and use your
-          password for future sign ins. Your identity protects room membership.
-        </p>
-        {callbackError && (
-          <p role="alert" className="inline-error">
-            {callbackError}
-          </p>
-        )}
+    <AuthFrame>
+      <form
+        className="sr-fields"
+        onSubmit={submit}
+        aria-labelledby="auth-title"
+      >
+        <div>
+          <h1 id="auth-title">
+            {sent
+              ? "Check your email"
+              : reset
+                ? "Reset your password"
+                : signup
+                  ? "Create your account"
+                  : "Welcome back"}
+          </h1>
+          {!sent && !unavailable && (
+            <p>
+              {reset
+                ? "Enter your account email to receive a reset link."
+                : signup
+                  ? "Create a shared document and invite your team."
+                  : "Sign in to continue to your documents."}
+            </p>
+          )}
+        </div>
         {unavailable ? (
-          <p className="inline-error">
+          <p role="alert" className="sr-error">
             Supabase is not configured for this deployment. Add the public URL
             and publishable key before signing in.
           </p>
-        ) : sentEmail ? (
-          <div className="email-wait" aria-live="polite">
-            <Badge>One time setup</Badge>
-            <h2>Check your inbox once</h2>
-            <p>
-              We sent a secure setup link to <b>{sentEmail}</b>. After you use
-              it, sign in with your password instead of requesting a new link.
-            </p>
-            <div
-              className="countdown"
-              role="timer"
-              aria-label={`${secondsLeft} seconds remaining`}
-            >
-              {String(Math.floor(secondsLeft / 60)).padStart(2, "0")}:
-              {String(secondsLeft % 60).padStart(2, "0")}
-            </div>
-            <p className="inline-note">
-              The link opens Syncroom at{" "}
-              {authRedirectUrl.replace("https://", "")}.
-            </p>
-            <Button
-              variant="ghost"
-              type="button"
-              onClick={() => setSentEmail("")}
-            >
-              Use a different email
-            </Button>
-          </div>
+        ) : sent ? (
+          <p role="status">
+            {reset
+              ? "If your email matches an account, we’ll send a password reset link."
+              : "Check your inbox for a confirmation link. If you already have an account, sign in instead."}{" "}
+            Open the link in this browser.
+          </p>
         ) : (
           <>
-            <form onSubmit={submitAuth}>
-              <Label htmlFor="email">Email address</Label>
-              <Input
-                id="email"
-                type="email"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                placeholder="you@example.com"
-                required
-              />
-              <Label htmlFor="password">Password</Label>
-              <Input
-                id="password"
-                type="password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                placeholder="At least 8 characters"
-                minLength={8}
-                required
-              />
-              <Button
-                className="full"
-                type="submit"
-                disabled={busy || !email.includes("@") || password.length < 8}
-              >
-                {busy ? "Working" : "Sign in"}
-              </Button>
-              {status && (
-                <p
-                  className={
-                    status.includes("Check") ? "inline-note" : "inline-error"
-                  }
+            {!reset &&
+              (canonical && canonical === location.origin ? (
+                <>
+                  <button
+                    type="button"
+                    className="sr-secondary"
+                    onClick={google}
+                    disabled={!!busy}
+                  >
+                    {busy === "google" ? "Opening Google…" : <GoogleLabel />}
+                  </button>
+                  <EmailDivider />
+                </>
+              ) : canonical ? (
+                <a
+                  href={canonical + "/"}
+                  className="sr-secondary"
+                  referrerPolicy="no-referrer"
                 >
-                  {status}
+                  Use Google on {new URL(canonical).hostname}
+                </a>
+              ) : (
+                <p role="status">
+                  Google sign-in needs the primary Syncroom address. You can
+                  still use email.
                 </p>
-              )}
-            </form>
-            <div className="auth-secondary-actions">
-              <Button
-                variant="ghost"
-                type="button"
-                onClick={resetPassword}
-                disabled={busy}
-              >
-                Forgot password?
-              </Button>
-            </div>
+              ))}
+            <label htmlFor="email">
+              Email address
+              <input
+                type="email"
+                id="email"
+                autoComplete="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
+              />
+            </label>
+            {!reset && (
+              <div className="sr-password">
+                <label htmlFor="password">Password</label>
+                {!signup && (
+                  <button
+                    className="sr-link"
+                    type="button"
+                    disabled={!!busy}
+                    onClick={() => change("reset")}
+                  >
+                    Forgot password?
+                  </button>
+                )}
+                <input
+                  type="password"
+                  id="password"
+                  autoComplete={signup ? "new-password" : "current-password"}
+                  required
+                  minLength={signup ? 8 : 1}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={
+                    signup ? "At least 8 characters" : "Enter your password"
+                  }
+                />
+              </div>
+            )}
+            {error && (
+              <p role="alert" className="sr-error">
+                {error}
+              </p>
+            )}
+            <button type="submit" className="sr-primary" disabled={!!busy}>
+              {busy === "email"
+                ? "Please wait…"
+                : reset
+                  ? "Send reset link"
+                  : signup
+                    ? "Create account"
+                    : "Sign in"}
+            </button>
           </>
         )}
-        <p className="auth-footnote">
-          Your session stays cached in this browser. Email verification is only
-          required when creating an account or resetting a password.
-        </p>
-      </Card>
-    </main>
+        {!unavailable && (
+          <div className="sr-switch">
+            {!sent &&
+              !reset &&
+              (signup ? "Already have an account? " : "New to Syncroom? ")}
+            <button
+              type="button"
+              className="sr-link"
+              disabled={!!busy}
+              onClick={() =>
+                change(!sent && mode === "login" ? "signup" : "login")
+              }
+            >
+              {sent || reset
+                ? "Back to sign in"
+                : signup
+                  ? "Sign in"
+                  : "Create account"}
+            </button>
+          </div>
+        )}
+      </form>
+    </AuthFrame>
   );
 }
