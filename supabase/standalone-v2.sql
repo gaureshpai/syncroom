@@ -166,6 +166,11 @@ declare
   invalid constant jsonb := '{"error":"Invalid request.","status":400}';
   bad_link constant jsonb := '{"error":"Invitation expired or already used.","status":403}';
 begin
+  -- A transaction-wide snapshot could see a stale fence after waiting for
+  -- rollback. A function cannot lower its caller's transaction isolation.
+  if current_setting('transaction_isolation') <> 'read committed' then
+    return '{"fenced":false,"error":"Read committed isolation required.","status":503}';
+  end if;
   -- An empty schema or a rollback is never a completed cutover.
   perform pg_advisory_xact_lock_shared(736427, 2);
   if op='cutover' or to_regclass('syncroom_v2_private.legacy_map') is not null then

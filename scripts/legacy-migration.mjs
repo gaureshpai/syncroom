@@ -11,6 +11,16 @@ const tables = [
 ];
 const v2 = ["rooms", "members", "updates", "invites", "activity"];
 const schema = "syncroom_v2_private";
+// Legacy conversion creates neither saved versions nor restore receipts.
+// Keep the original digest compatible and avoid hashing large version payloads.
+// Check receipts first because each also references a saved version.
+const versionTables = ["version_restores", "named_versions"];
+const requireEmptyVersions = versionTables
+  .map(
+    (table) =>
+      `if exists(select from ${schema}.${table}) then raise exception 'Target changed: ${table}. Reconcile before proceeding.'; end if;`,
+  )
+  .join("\n");
 // Reject string flags such as "false" before choosing SQL or interpolating values.
 function requireBoolean(name, value) {
   if (typeof value !== "boolean")
@@ -39,14 +49,16 @@ function json(value) {
   );
 }
 function locks(append) {
-  return `begin;
+  // Re-read committed rows after the advisory lock, even if the operator's
+  // session defaults to a transaction-wide snapshot.
+  return `begin isolation level read committed;
 set local lock_timeout='5s';
 set local search_path=pg_catalog,syncroom_v2_private;
 -- Serialize the cutover and rollback against in-flight RPCs before locking tables.
 do $$ begin perform pg_advisory_xact_lock(736427, 2); end $$;
 lock table ${sources(append)
     .map((t) => "public." + t)
-    .concat(v2.map((t) => schema + "." + t))
+    .concat([...v2, ...versionTables].map((t) => schema + "." + t))
     .join(",")} in access exclusive mode;
 do $$ begin if (to_regclass('public.yjs_updates') is not null) <> ${append} then raise exception 'History schema changed'; end if; end $$;`;
 }
@@ -111,6 +123,7 @@ do $$ begin
  then raise exception 'Legacy member cannot sign in. Review Auth before cutover.'; end if;
  if (${inventory(append)}) is distinct from ${json(rows)} then raise exception 'Source changed. Replan.'; end if;
  if exists(select from rooms) then raise exception 'Target already populated'; end if;
+ ${requireEmptyVersions}
 end $$;
 create table syncroom_v2_private.legacy_map(source text primary key,target text unique not null,baseline bytea,had_updates boolean not null);
 revoke all on legacy_map from public,anon,authenticated,service_role;
@@ -146,7 +159,10 @@ export function rollback(append) {
   requireBoolean("append", append);
   return `${locks(append)}
 set local timezone='UTC';
-do $$ begin if not exists(select from legacy_map) or exists(select from legacy_map where baseline is distinct from ${fingerprint}) then raise exception 'Target changed. Reconcile before rollback.'; end if; end $$;
+do $$ begin
+ ${requireEmptyVersions}
+ if not exists(select from legacy_map) or exists(select from legacy_map where baseline is distinct from ${fingerprint}) then raise exception 'Target changed. Reconcile before rollback.'; end if;
+end $$;
 revoke execute on function public.syncroom_v2(uuid,jsonb) from service_role;
 ${sources(append)
   .map((t) => "drop trigger syncroom_cutover on public." + t + ";")

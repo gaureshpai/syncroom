@@ -50,6 +50,11 @@ export async function seedLegacy(append) {
   const rows = JSON.parse(source);
   return { doc, query, source, rows };
 }
+function inject(transaction, statements) {
+  const start = "begin isolation level read committed;";
+  assert.ok(transaction.startsWith(start));
+  return start + " " + statements + transaction.slice(start.length);
+}
 async function rehearsal(append) {
   const { doc, query, source, rows } = await seedLegacy(append);
   for (const value of ["false", "true", 0, 1, null]) {
@@ -81,7 +86,7 @@ async function rehearsal(append) {
   const apply = plan(rows, append, { commit: true });
   // Each injected fault is rolled back by PostgreSQL when the planner aborts.
   const rejectFault = (fault, reason) =>
-    assert.rejects(sql(apply.replace("begin;", "begin; " + fault)), reason);
+    assert.rejects(sql(inject(apply, fault)), reason);
   await rejectFault(
     "insert into public.yjs_documents values('orphan','AA==');",
     /Orphaned legacy history/,
@@ -104,12 +109,7 @@ async function rehearsal(append) {
     assert.doesNotThrow(() => plan(oversized, false, { host: "node" }));
   }
   await assert.rejects(
-    sql(
-      apply.replace(
-        "begin;",
-        "begin; update public.rooms set title='changed';",
-      ),
-    ),
+    sql(inject(apply, "update public.rooms set title='changed';")),
     /Source changed/,
   );
   await assert.rejects(
@@ -178,44 +178,87 @@ async function rehearsal(append) {
   await untouched();
   const undo = rollback(append);
   const roomId = await sql("select id from syncroom_v2_private.rooms");
+  const versionId = crypto.randomUUID();
   const save = rpcQuery(owner, {
     action: "saveVersion",
     roomId,
     name: "After migration",
-    versionId: crypto.randomUUID(),
+    versionId,
   });
-  // Run in the rollback transaction so the expected rejection also undoes the save.
-  await assert.rejects(
-    sql(undo.replace("begin;", "begin; select " + save + ";")),
-    /Target changed/,
+  const restore = rpcQuery(owner, {
+    action: "restoreVersion",
+    roomId,
+    versionId,
+    requestId: crypto.randomUUID(),
+  });
+  // Exercise the real RPCs. Inject writes inside a disposable transaction so
+  // even a regression that permits rollback cannot unfreeze this fixture.
+  const rejectVersionChange = async (writes, reason) => {
+    await assert.rejects(
+      sql(
+        inject(
+          undo.replace("commit;", "rollback;"),
+          `do $test$ begin
+            if (${save}->>'ok') is distinct from 'true' then raise exception 'Save failed'; end if;
+            if not exists(
+              select from syncroom_v2_private.activity where action='saved a version'
+            ) then raise exception 'Expected a saved version and activity'; end if;
+            ${writes}
+          end $test$;`,
+        ),
+      ),
+      reason,
+    );
+  };
+  // Isolate the indirect activity signal from the version row itself.
+  await rejectVersionChange(
+    "delete from syncroom_v2_private.named_versions;",
+    /Target changed\. Reconcile/,
+  );
+  await rejectVersionChange(
+    "delete from syncroom_v2_private.activity;",
+    /Target changed: named_versions/,
+  );
+  // Restore has a foreign key to a saved version. Require its own refusal
+  // before other changed tables can mask a missing restore check.
+  await rejectVersionChange(
+    `if (${restore}->>'roomId') is null then raise exception 'Restore failed'; end if;
+     if not exists(
+       select from syncroom_v2_private.activity where action='restored a saved version'
+     ) then raise exception 'Expected a restored copy and activity'; end if;
+     delete from syncroom_v2_private.activity;`,
+    /Target changed: version_restores/,
+  );
+  assert.equal(await sql(readiness), "true");
+  assert.equal(
+    await sql(
+      "select has_function_privilege('service_role','public.syncroom_v2(uuid,jsonb)','execute')",
+    ),
+    "t",
   );
   await assert.rejects(
-    sql(
-      undo.replace(
-        "begin;",
-        "begin; update syncroom_v2_private.rooms set title='new';",
-      ),
-    ),
+    sql(inject(undo, "update syncroom_v2_private.rooms set title='new';")),
     /Target changed/,
   );
   await assert.rejects(sql("delete from public.room_members"), /frozen/);
+  for (const isolation of ["repeatable read", "serializable"]) {
+    assert.equal(
+      await sql(`begin isolation level ${isolation}; set local role service_role;
+        select ${save}->>'status'; commit;`),
+      "503",
+    );
+  }
   const stale =
     "select " +
     rpcQuery(owner, { action: "create", title: "Stale", state: target.state }) +
     "->>'status'";
-  // Force a writer past its EXECUTE check and onto the advisory lock before rollback commits.
-  const waitFor = (condition) => `do $$ begin
-    for i in 1..400 loop
-      if exists(select from pg_locks where locktype='advisory' and classid=736427 and objid=2 and ${condition}) then return; end if;
-      perform pg_sleep(0.05);
-    end loop;
-    raise exception 'Rollback lock rendezvous timed out'; end $$;`;
-  const [, queued] = await Promise.all([
+  // Both RPCs must have passed EXECUTE and queued before rollback commits.
+  const [, queued, queuedSave] = await Promise.all([
     sql(
       undo.replace(
         "commit;",
         // A replacement string would collapse PostgreSQL's $$ delimiter into $.
-        () => waitFor("not granted and mode='ShareLock'") + " commit;",
+        () => waitFor("not granted and mode='ShareLock'", 2) + " commit;",
       ),
     ),
     sql(
@@ -223,8 +266,17 @@ async function rehearsal(append) {
         " set role service_role; " +
         stale,
     ),
+    sql(
+      waitFor("granted and mode='ExclusiveLock'") +
+        ` set role service_role; select ${save}->>'status'`,
+    ),
   ]);
   assert.equal(queued, "503", "queued write must recheck after rollback");
+  assert.equal(queuedSave, "503", "queued save must recheck after rollback");
+  assert.equal(
+    await sql("select count(*) from syncroom_v2_private.named_versions"),
+    "0",
+  );
   assert.equal(await sql(stale), "503");
   assert.equal(
     await sql("select count(*) from syncroom_v2_private.rooms"),
@@ -246,9 +298,58 @@ async function rehearsal(append) {
   console.log(
     "PASS",
     append ? "append" : "snapshot",
-    "dry run, stale plan, atomic abort, retry, equivalence, fence, offline recovery, queued write rejection and guarded rollback",
+    "dry run, stale plan, atomic abort, retry, equivalence, fence, offline recovery, activity, version and restore guards, queued write rejection and guarded rollback",
   );
 }
+function waitFor(condition, count = 1) {
+  return `do $$ begin
+    for i in 1..400 loop
+      if (select count(*) from pg_locks where locktype='advisory' and classid=736427 and objid=2 and ${condition}) >= ${count} then return; end if;
+      perform pg_sleep(0.05);
+    end loop;
+    raise exception 'Rollback lock rendezvous timed out'; end $$;`;
+}
+
+// Commit a genuine save only after rollback has tried to acquire its lock.
+// A snapshot taken before the wait would incorrectly allow reversal.
+async function writerFirst(append) {
+  const { rows } = await seedLegacy(append);
+  await sql(plan(rows, append, { commit: true }));
+  const roomId = await sql("select id from syncroom_v2_private.rooms");
+  const save = rpcQuery(owner, {
+    action: "saveVersion",
+    roomId,
+    versionId: crypto.randomUUID(),
+    name: "In flight",
+  });
+  const [saved] = await Promise.all([
+    sql(`begin; set local role service_role; select ${save}->>'ok';
+      ${waitFor("not granted and mode='ExclusiveLock'")} commit;`),
+    assert.rejects(
+      sql(`set default_transaction_isolation='repeatable read';
+        ${waitFor("granted and mode='ShareLock'")}
+        ${rollback(append)}`),
+      /Target changed: named_versions/,
+    ),
+  ]);
+  assert.equal(saved, "true");
+  assert.equal(
+    await sql("select count(*) from syncroom_v2_private.named_versions"),
+    "1",
+  );
+  await assert.rejects(sql("update public.rooms set title=title"), /frozen/);
+  assert.equal(
+    await sql(`set role service_role; select ${save}->>'ok'`),
+    "true",
+  );
+  console.log(
+    "PASS writer-first save under Repeatable Read default",
+    append ? "append" : "snapshot",
+  );
+}
+
 if (import.meta.url === pathToFileURL(process.argv[1]).href)
-  for (const append of [false, true])
+  for (const append of [false, true]) {
+    await withDatabase(() => writerFirst(append));
     await withDatabase(() => rehearsal(append));
+  }
