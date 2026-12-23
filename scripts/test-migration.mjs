@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import * as Y from "yjs";
+import { convertLegacy, legacyTitle } from "./legacy-content.mjs";
+import { inventory, plan, rollback } from "./legacy-migration.mjs";
 import {
-  owner,
   editor,
+  owner,
+  rpcQuery,
   sql,
   withDatabase,
-  rpcQuery,
 } from "./postgres-fixture.mjs";
-import { inventory, plan, rollback } from "./legacy-migration.mjs";
-import { convertLegacy, legacyTitle } from "./legacy-content.mjs";
+
 const encode = (doc, vector) =>
   Buffer.from(Y.encodeStateAsUpdate(doc, vector)).toString("base64");
 function visible(state) {
@@ -25,6 +27,7 @@ function visible(state) {
     )
     .join("\n");
 }
+
 import { pathToFileURL } from "node:url";
 
 /** Populate only the disposable postgres-fixture database, never a supplied DSN. */
@@ -348,8 +351,69 @@ async function writerFirst(append) {
   );
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href)
+async function freshStart() {
+  const script = readFileSync(
+    new URL("../supabase/fresh-start.sql", import.meta.url),
+    "utf8",
+  );
+  await seedLegacy(true);
+  await sql(
+    `insert into public.rooms values ('empty','Unused','${owner}');
+     insert into public.room_members values ('empty','${owner}','owner')`,
+  );
+  const before = await sql(inventory(true));
+  const fenced = `select ${rpcQuery(null, { action: "cutover" })}->>'fenced'`;
+  const create = rpcQuery(owner, {
+    action: "create",
+    title: "New",
+    state: encode(new Y.Doc()),
+  });
+  assert.equal(await sql(fenced), "false");
+  await assert.rejects(
+    sql(`select ${create};` + script),
+    /Target already populated/,
+  );
+  await sql("delete from syncroom_v2_private.rooms");
+  await sql(script.replace(/commit;\s*$/, "rollback;"));
+  assert.equal(await sql(fenced), "false");
+  await sql(script);
+  await assert.rejects(sql(script), /already initialized/);
+  assert.equal(await sql(`set role service_role; ${fenced}`), "true");
+  assert.equal(
+    await sql(`select ${rpcQuery(owner, { action: "list" })}->'rooms'`),
+    "[]",
+  );
+  for (const table of [
+    "rooms",
+    "room_members",
+    "room_changelog",
+    "room_invites",
+    "yjs_documents",
+    "yjs_updates",
+  ]) {
+    await assert.rejects(
+      sql(`delete from public.${table} where false`),
+      /frozen/,
+    );
+    await sql(`alter table public.${table} disable trigger syncroom_cutover`);
+    assert.equal(await sql(fenced), "false");
+    assert.equal(await sql(`select ${create}->>'status'`), "503");
+    await sql(`alter table public.${table} enable trigger syncroom_cutover`);
+  }
+  assert.equal(
+    await sql(`set role service_role; select ${create} ? 'room'`),
+    "t",
+  );
+  assert.equal(await sql(inventory(true)), before);
+  await sql("delete from syncroom_v2_private.fresh_start");
+  assert.equal(await sql(fenced), "false");
+  console.log("PASS fresh start, six fences, no conversion, source preserved");
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+  await withDatabase(freshStart);
   for (const append of [false, true]) {
     await withDatabase(() => writerFirst(append));
     await withDatabase(() => rehearsal(append));
   }
+}

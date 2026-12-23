@@ -28,7 +28,7 @@ The owner selected the existing production project after reviewing isolation opt
 
 Google redirects to Supabase. Supabase redirects the browser to the app callback. Only the Web client ID and secret belong in the Google provider form in Supabase. Leave nonce validation enabled. Keep email signups and Confirm email enabled. Use the standard confirmation URL template for PKCE email confirmation. Never send a secret in a chat, a redirect or an app bundle.
 
-The server needs these settings for the new hosted backend. These placeholders do not constitute a working production deployment. Use a clean checkout and an authorized isolated target. These example public and server URLs must match after normalization. Set the confirmation flag only after migration and SQL fence verification. The active LAN process remains on SQLite.
+The server needs these settings for the new hosted backend. These placeholders do not constitute a working production deployment. Use a clean checkout and an authorized isolated target. These example public and server URLs must match after normalization. Set the confirmation flag only after SQL fence verification for the selected launch path. The active LAN process remains on SQLite.
 
 ~~~dotenv
 SYNCROOM_SITE_MODE=editor
@@ -43,7 +43,19 @@ SUPABASE_PUBLISHABLE_KEY=<project-publishable-key>
 SYNCROOM_SUPABASE_SECRET_KEY=<server-only-secret>
 ~~~
 
-Before enabling the new document backend, verify an independent backup and restoration and inspect role grants, RLS and the Data API. The proposed installation uses [standalone-v2.sql](../supabase/standalone-v2.sql), a private syncroom-v2-files bucket with 5 MiB limit and no direct browser grants. Check broad object policies first. No legacy data moves on startup. The [cutover check](../lib/cutover.ts) requires the SQL routine to report a fenced, mapped migration. An empty schema or missing triggers prevent access even with the confirmation flag set. Follow [migration and rollback](MIGRATION.md). See [database checks](supabase-db.md).
+Before enabling the new document backend, verify an independent backup and restoration and inspect role grants, RLS and the Data API. The proposed installation uses [standalone-v2.sql](../supabase/standalone-v2.sql), a private syncroom-v2-files bucket with 5 MiB limit and no direct browser grants. Check broad object policies first. No legacy data moves on startup. The [cutover check](../lib/cutover.ts) requires verified write fences and exactly one launch path. Choose [conversion](MIGRATION.md) or the fresh start below. See [database checks](supabase-db.md).
+
+### Fresh start on the shared append database
+
+Existing Auth accounts remain usable. Old rooms, memberships and invites stay outside the new dashboard. Both environments share the freeze and any new hosted data. Use isolated fixtures for development.
+
+1. Stop both environments, old deployments, jobs and direct writers. Preserve drafts and drain requests. Pause cascading Auth changes. Restrict traffic during maintenance. Audit legacy reads separately because triggers block writes only.
+2. Install the matching standalone SQL above. Verify only service_role among API roles can execute the RPC and no API role has direct private schema access. Check the bucket is private, empty and limited to 5242880 bytes. Stop on existing v2 data, mapping, marker or fences. Keep the confirmation flag unset.
+3. Run [fresh-start.sql](../supabase/fresh-start.sql) once as owner in its own transaction. It takes the exclusive cutover lock, locks six legacy tables, requires ten empty v2 tables, creates a private marker and verifies six statement triggers before commit. No conversion or synthetic mapping occurs. Stop on any error and inspect the outcome before retrying.
+4. Verify `select public.syncroom_v2(null, '{"action":"cutover"}'::jsonb);` returns `{"fenced":true}` under Read Committed. Confirm the empty target and retained legacy totals. Only then activate the Production editor configuration. Check /api/health for 200, ok and supabase. Test the empty dashboard, create, save, reload and access denial with approved accounts.
+5. On failure block traffic, stop writers and preserve both stores. Never run the mapped rollback against a fresh start. Do not remove triggers or reapply an older installer. Reopening legacy writes requires separate reconciliation and approval.
+
+Local rehearsals use `pnpm test:migration` and, after building, `node scripts/test-hosted.mjs --fresh` with disposable PostgreSQL, fixture Auth and simulated Storage.
 
 With installed dependencies run `pnpm build`, then `pnpm start --hostname 127.0.0.1 --port 3300`. The health endpoint checks configuration, database RPC access and private bucket visibility. It cannot establish that Google consent, email delivery or Storage policies work. Redact URL queries, cookies, headers and bodies from logs. Keep credentials out of public environment variables. Use HTTPS beyond loopback.
 

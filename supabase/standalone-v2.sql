@@ -161,6 +161,8 @@ declare
   incoming bytea;
   merged bytea;
   event_text text;
+  fresh boolean;
+  mapped boolean;
   peers jsonb;
   denied constant jsonb := '{"error":"Document unavailable or access revoked.","status":403}';
   invalid constant jsonb := '{"error":"Invalid request.","status":400}';
@@ -173,14 +175,22 @@ begin
   end if;
   -- An empty schema or a rollback is never a completed cutover.
   perform pg_advisory_xact_lock_shared(736427, 2);
-  if op='cutover' or to_regclass('syncroom_v2_private.legacy_map') is not null then
-    if to_regclass('syncroom_v2_private.legacy_map') is null
+  fresh := to_regclass('syncroom_v2_private.fresh_start') is not null;
+  mapped := to_regclass('syncroom_v2_private.legacy_map') is not null;
+  if op='cutover' or mapped or fresh or to_regprocedure('syncroom_v2_private.legacy_frozen()') is not null then
+    if fresh = mapped
       or to_regprocedure('syncroom_v2_private.legacy_frozen()') is null then
       return '{"fenced":false,"error":"Legacy writes are not fenced.","status":503}';
     end if;
-    if not exists(select from syncroom_v2_private.legacy_map)
-      or exists(select from syncroom_v2_private.legacy_map where baseline is null or had_updates is distinct from (to_regclass('public.yjs_updates') is not null))
-      or exists (
+    if fresh then
+      if to_regclass('public.yjs_updates') is null or not exists(select from syncroom_v2_private.fresh_start where confirmed) then
+        return '{"fenced":false,"error":"Fresh start incomplete.","status":503}';
+      end if;
+    elsif not exists(select from syncroom_v2_private.legacy_map)
+      or exists(select from syncroom_v2_private.legacy_map where baseline is null or had_updates is distinct from (to_regclass('public.yjs_updates') is not null)) then
+      return '{"fenced":false,"error":"Legacy writes are not fenced.","status":503}';
+    end if;
+    if exists (
         select from unnest(array['rooms','room_members','room_changelog','room_invites',
           'yjs_documents','yjs_updates']) as required(rel)
         where (rel <> 'yjs_updates' or to_regclass('public.yjs_updates') is not null)

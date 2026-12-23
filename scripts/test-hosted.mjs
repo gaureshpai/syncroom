@@ -3,8 +3,11 @@ import assert from "node:assert/strict";
 import { fork } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
+
 const Y = process.send ? null : await import("yjs");
+
 import {
   editor,
   other,
@@ -588,6 +591,22 @@ async function verify() {
     const { seedLegacy } = await import("./test-migration.mjs");
     const { plan } = await import("./legacy-migration.mjs");
     const { rows, query, source } = await seedLegacy(true);
+    if (process.argv.includes("--fresh")) {
+      release();
+      const app = await start(api);
+      await app.health(503);
+      await sql(
+        readFileSync(new URL("../supabase/fresh-start.sql", here), "utf8"),
+      );
+      await app.health(200);
+      assert.deepEqual((await app.request(owner, "list")).rooms, []);
+      await browserFlow(app.site, stats);
+      assert.equal(await sql(query), source);
+      await sql("alter table public.rooms disable trigger syncroom_cutover");
+      await app.health(503);
+      console.log("PASS fresh hosted launch and disabled fence rejection");
+      return;
+    }
     await sql(plan(rows, true, { commit: true }));
     const incomplete = await start(api, { SUPABASE_PUBLISHABLE_KEY: "" });
     await incomplete.health(503);
