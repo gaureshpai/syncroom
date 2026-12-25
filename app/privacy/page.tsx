@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
+import { contactLink, noticesAvailable, operator } from "../../lib/operator";
 import { siteMode } from "../../lib/site-mode";
 import Notice from "../notice";
 export const metadata = {
@@ -8,9 +9,22 @@ export const metadata = {
 };
 export default async function Privacy() {
   await connection();
-  if (siteMode() !== "editor" || process.env.VERCEL) notFound();
+  if (siteMode() !== "editor" || !noticesAvailable()) notFound();
+  const host = operator();
   return (
     <Notice title="Privacy in Syncroom">
+      {host && (
+        <>
+          <h2>Who runs this site</h2>
+          <p>
+            {host.name} runs this site. Contact{" "}
+            <a href={contactLink(host)}>{host.contact}</a> about your data.
+          </p>
+          <p>Hosting: {host.hosting}</p>
+          <p>How long data is kept: {host.retention}</p>
+          <p>How to have data deleted: {host.deletion}</p>
+        </>
+      )}
       <h2>Account information</h2>
       <p>
         Hosted sign-in uses Supabase Auth. If you choose Google, Google shares
@@ -25,8 +39,9 @@ export default async function Privacy() {
         Hosted attachments use private Supabase Storage. The browser uses
         session cookies and stores pending edits locally. Collaborators can see
         shared content and cursor presence. Server operators and hosting
-        providers can process stored data. Documents are not end-to-end
-        encrypted.
+        providers can process stored data. If live updates are on, Supabase
+        Realtime tells open tabs that a document changed, without its text.
+        Documents are not end-to-end encrypted.
       </p>
       <h2>Retention and control</h2>
       <p>
@@ -37,10 +52,12 @@ export default async function Privacy() {
         this server about account access, correction or deletion, including
         retained backups.
       </p>
-      <p>
-        This notice describes the candidate. The operator must confirm contact
-        details, hosting, retention and deletion procedures before public use.
-      </p>
+      {!host && (
+        <p>
+          This notice describes the candidate. The operator must confirm contact
+          details, hosting, retention and deletion procedures before public use.
+        </p>
+      )}
     </Notice>
   );
 }

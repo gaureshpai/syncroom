@@ -54,6 +54,20 @@ For a local rehearsal, set both site URLs to http://127.0.0.1:3300 and allow its
 
 On Vercel production builds, pages opened on any other address redirect to the same page on NEXT_PUBLIC_SITE_URL. The rule is fixed at build time, so redeploy after changing the address. API routes do not redirect. Edits left unsent in a browser under an old address stay in that browser's storage for the old address and do not move.
 
+## Privacy, terms and about pages
+
+On Vercel these pages return not found, and the sign-in page leaves out their links, until the operator states five facts. Read the text in [privacy](../app/privacy/page.tsx) and [terms](../app/terms/page.tsx) first, since setting these publishes it as yours.
+
+| Setting | What to state |
+| --- | --- |
+| SYNCROOM_OPERATOR_NAME | The person or organization that runs the site. |
+| SYNCROOM_OPERATOR_CONTACT | An email address or https page for questions about data. |
+| SYNCROOM_OPERATOR_HOSTING | Which providers and regions hold the data. |
+| SYNCROOM_OPERATOR_RETENTION | How long accounts, documents, history and backups are kept. |
+| SYNCROOM_OPERATOR_DELETION | How someone asks for deletion, and what happens to backups. |
+
+If any is missing, or the contact is neither an address nor an https page, all three pages stay hidden.
+
 ## Architecture and limits
 
 The Next server exchanges PKCE codes, keeps tokens in HttpOnly SameSite=Lax cookies and checks the confirmed Auth user. Cookies are Secure on HTTPS. Every response refuses to be framed by another site and keeps addresses, including invitation links, out of cross-site referrers. The [content policy](../next.config.mjs) does not restrict scripts yet. An alias fails before starting sign-in. The SQL function also requires a confirmed current Auth email. Owners share a 24-hour, single-use link tied to a normalized recipient address. The sender can copy the link manually or request delivery when enabled. A wrong account cannot consume it. Hosted password admission allows five attempts per account and room each minute. Password verification precedes the writer lock and the hash is rechecked under lock. This does not prevent distributed guessing. Prefer invitation-only rooms. Password-based admission remains an independent grant for rooms whose owner enabled a password. SQLite retains local unverified accounts and bearer invitations.

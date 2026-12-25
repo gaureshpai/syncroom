@@ -8,11 +8,11 @@ const Syncroom = dynamic(() => import("./Syncroom"), {
   loading: () => <LoadingScreen />,
 });
 export default function EditorHome({
-  showDrafts = true,
+  showNotices = true,
 }: {
-  showDrafts?: boolean;
+  showNotices?: boolean;
 }) {
-  return <Syncroom showDrafts={showDrafts} />;
+  return <Syncroom showNotices={showNotices} />;
 }
 
 /** Allow local cookie clearance even when the hosted room database is down. */

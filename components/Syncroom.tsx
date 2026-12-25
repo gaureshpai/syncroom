@@ -253,7 +253,7 @@ function PasswordRecovery({ back }: { back?: () => void }) {
 }
 
 function Auth({
-  showDrafts,
+  showNotices,
   invite,
   hosted,
   callbackError,
@@ -261,7 +261,7 @@ function Auth({
   invite: boolean;
   hosted: boolean;
   callbackError: boolean;
-  showDrafts: boolean;
+  showNotices: boolean;
 }) {
   const [signup, setSignup] = useState(false);
   const [forgot, setForgot] = useState(false);
@@ -413,7 +413,7 @@ function Auth({
             {signup ? "Sign in" : "Create account"}
           </button>
         </div>
-        {showDrafts && (
+        {showNotices && (
           <small>
             <a href="/about">About Syncroom</a> · <a href="/privacy">Privacy</a>{" "}
             · <a href="/terms">Terms</a>
@@ -1050,9 +1050,9 @@ function Workspace({ initial, user }: { initial: Room; user: User }) {
 }
 
 export default function Syncroom({
-  showDrafts = true,
+  showNotices = true,
 }: {
-  showDrafts?: boolean;
+  showNotices?: boolean;
 }) {
   const [state, setState] = useState<{
     user: User | null;
@@ -1169,7 +1169,7 @@ export default function Syncroom({
       </div>
     ) : (
       <Auth
-        showDrafts={showDrafts}
+        showNotices={showNotices}
         invite={!!state.invite}
         hosted={!!state.hosted}
         callbackError={!!state.callbackError}

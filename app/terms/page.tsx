@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
+import { contactLink, noticesAvailable, operator } from "../../lib/operator";
 import { siteMode } from "../../lib/site-mode";
 import Notice from "../notice";
 export const metadata = {
@@ -8,12 +9,21 @@ export const metadata = {
 };
 export default async function Terms() {
   await connection();
-  if (siteMode() !== "editor" || process.env.VERCEL) notFound();
+  if (siteMode() !== "editor" || !noticesAvailable()) notFound();
+  const host = operator();
   return (
     <Notice title="Using Syncroom">
       <p>
-        These draft terms describe the review build. Use it only with permission
-        from its operator and with material you have permission to share.
+        {host ? (
+          <>
+            These terms cover this site, which {host.name} runs. Questions go to{" "}
+            <a href={contactLink(host)}>{host.contact}</a>.
+          </>
+        ) : (
+          "These draft terms describe the review build."
+        )}{" "}
+        Use it only with permission from its operator and with material you have
+        permission to share.
       </p>
       <h2>Shared rooms</h2>
       <p>

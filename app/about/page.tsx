@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
+import { noticesAvailable } from "../../lib/operator";
 import { siteMode } from "../../lib/site-mode";
 import Notice from "../notice";
 export const metadata = {
@@ -8,7 +9,7 @@ export const metadata = {
 };
 export default async function About() {
   await connection();
-  if (siteMode() !== "editor" || process.env.VERCEL) notFound();
+  if (siteMode() !== "editor" || !noticesAvailable()) notFound();
   return (
     <Notice title="Write together in Syncroom">
       <p>
