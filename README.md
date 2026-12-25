@@ -2,7 +2,7 @@
 
 Syncroom is a collaborative word editor built with Next.js and Yjs. Write together, comment, share documents by role, and save named versions. The editor queues offline edits in the current browser and retries when it reconnects.
 
-[User guide](docs/GUIDE.md) · [Demo video](docs/Syncroom-demo.webm) · [Architecture](docs/ARCHITECTURE.md) · [Operations](docs/OPERATIONS.md)
+[Live site](https://syncroom.gauresh.dev) · [User guide](docs/GUIDE.md) · [Demo video](docs/Syncroom-demo.webm) · [Architecture](docs/ARCHITECTURE.md) · [Operations](docs/OPERATIONS.md)
 
 ## Run locally
 

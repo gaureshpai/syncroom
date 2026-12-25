@@ -17,7 +17,7 @@ in Supabase Postgres.
 
 ```env
 NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
-NEXT_PUBLIC_SITE_URL=https://your-deployment.vercel.app
+NEXT_PUBLIC_SITE_URL=https://syncroom.gauresh.dev
 NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=your-publishable-key
 SUPABASE_SERVICE_ROLE_KEY=your-server-only-service-role-key
 ```
@@ -37,7 +37,7 @@ Configure each environment with its own project URL, publishable key, site URL a
 
 ```env
 NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
-NEXT_PUBLIC_SITE_URL=https://your-deployment.vercel.app
+NEXT_PUBLIC_SITE_URL=https://syncroom.gauresh.dev
 NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=your-publishable-key
 SUPABASE_SERVICE_ROLE_KEY=your-server-only-service-role-key
 ```

@@ -6,7 +6,7 @@ The hosted editor uses Supabase Auth, Postgres and private Storage. The server s
 
 Use an isolated project for rehearsal. Treat any environment sharing a production database as production. Keep project identifiers, account inventories, deployment logs and credentials in private operational records.
 
-1. Choose one canonical HTTPS origin. Use the same origin for the public and server site URLs and the Supabase Auth Site URL. Allow the exact app callback, for example `https://app.example.com/api/auth/callback`. Allow loopback callbacks only for approved local testing.
+1. Choose one canonical HTTPS origin. The live site uses `https://syncroom.gauresh.dev`. Replace it with your own origin if you host a copy. Use the same origin for the public and server site URLs and the Supabase Auth Site URL. Allow the exact app callback, for example `https://syncroom.gauresh.dev/api/auth/callback`. Allow loopback callbacks only for approved local testing.
 2. For Google sign-in, configure a Web client with the app origin and the exact callback from the Supabase provider settings, typically `https://your-project.supabase.co/auth/v1/callback`. Request only openid, email and profile. Restrict testing to authorized accounts. Review [branding and audience](RELEASE.md#google-branding-and-audience) before expanding access.
 3. Enter the Google client ID and secret in the Supabase provider settings. Keep nonce validation and email confirmation enabled. Use the standard confirmation URL template for PKCE email confirmation.
 4. Replace the example values below in the deployment environment. Keep server keys private. Public and server project URLs must match. Leave SYNCROOM_CUTOVER unset until the selected launch path and SQL fence have been verified.
@@ -16,9 +16,9 @@ SYNCROOM_SITE_MODE=editor
 SYNCROOM_BACKEND=supabase
 SYNCROOM_CUTOVER=confirmed
 NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
-NEXT_PUBLIC_SITE_URL=https://app.example.com
+NEXT_PUBLIC_SITE_URL=https://syncroom.gauresh.dev
 NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<project-publishable-key>
-SYNCROOM_SITE_URL=https://app.example.com
+SYNCROOM_SITE_URL=https://syncroom.gauresh.dev
 SUPABASE_URL=https://your-project.supabase.co
 SUPABASE_PUBLISHABLE_KEY=<project-publishable-key>
 SYNCROOM_SUPABASE_SECRET_KEY=<server-only-secret>
