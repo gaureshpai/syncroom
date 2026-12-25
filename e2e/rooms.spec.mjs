@@ -282,6 +282,28 @@ test("one-use invitation, comments, resolution and viewer boundaries", async ({
   await button(b, "Comments").click();
   await expect(b.getByText("No comments yet.")).toBeVisible();
 });
+test("editors can resolve their own comments, and the owner anyone's", async ({
+  page: a,
+  browser,
+}) => {
+  await account(a, "note-owner");
+  const b = await account(await peerPage(browser), "note-editor");
+  await create(a, "Comment authors");
+  await invite(a, b, "editor");
+  for (const p of [a, b]) await button(p, "Comments").click();
+  await a.getByLabel("Add a comment").fill("From the owner");
+  await button(a, "Comment").click();
+  await expect(b.getByText("From the owner")).toBeVisible();
+  await expect(button(b, "Resolve")).toHaveCount(0);
+  await b.getByLabel("Add a comment").fill("From the editor");
+  await button(b, "Comment").click();
+  await expect(button(b, "Resolve")).toHaveCount(1);
+  await expect(a.getByText("From the editor")).toBeVisible();
+  await expect(button(a, "Resolve")).toHaveCount(2);
+  await button(b, "Resolve").click();
+  await expect(a.getByText("From the editor")).toHaveCount(0);
+  await expect(a.getByText("From the owner")).toBeVisible();
+});
 test("previous account's offline edits stay private until that account returns", async ({
   page,
 }) => {

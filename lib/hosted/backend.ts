@@ -122,7 +122,7 @@ async function readRoom(actor: string, input: Input, signal: AbortSignal) {
   return rpc(actor, { ...input, action: "sync" }, signal);
 }
 
-async function sync(actor: string, input: Input) {
+async function sync(actor: string, name: string, input: Input) {
   const { roomId, clientId, cursor, update } = input;
   const known = Number.isSafeInteger(input.known) ? input.known : undefined;
   const signal = AbortSignal.timeout(30000);
@@ -142,7 +142,11 @@ async function sync(actor: string, input: Input) {
     if (state === undefined && update === undefined && version === known)
       return { role, peers, version, live };
     const bytes = Buffer.from(state, "base64");
-    const { merged, delta } = mergeDocument(bytes, input);
+    const { merged, incoming, delta } = mergeDocument(bytes, input, {
+      id: actor,
+      name,
+      owner: role === "owner",
+    });
     const reply = {
       role,
       peers,
@@ -166,7 +170,7 @@ async function sync(actor: string, input: Input) {
           413,
         );
     }
-    if (merged && !bytes.equals(merged)) {
+    if (merged && incoming && !bytes.equals(merged)) {
       try {
         const committed = await rpc(
           actor,
@@ -175,7 +179,7 @@ async function sync(actor: string, input: Input) {
             roomId,
             version,
             state: Buffer.from(merged).toString("base64"),
-            update,
+            update: Buffer.from(incoming).toString("base64"),
           },
           signal,
         );
@@ -221,7 +225,8 @@ export async function hostedPost(request: NextRequest, input: Input) {
     // the target of an access change, so check the expected actor separately.
     if (input.expectedActorId !== undefined && input.expectedActorId !== actor)
       throw new RequestError("Account changed. Reopen Syncroom.", 409);
-    if (action === "sync") return NextResponse.json(await sync(actor, input));
+    if (action === "sync")
+      return NextResponse.json(await sync(actor, session.user.name, input));
     if (
       ["versions", "saveVersion", "previewVersion", "restoreVersion"].includes(
         String(action),

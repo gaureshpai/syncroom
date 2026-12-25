@@ -53,6 +53,7 @@ async function startServer() {
     "lib/health",
     "lib/cutover",
     "lib/server/auth",
+    "lib/server/comments",
     "lib/server/database",
     "lib/server/rooms",
     "lib/hosted/auth",
@@ -353,6 +354,52 @@ test("membership, invitation expiry, downgrade and cascading deletion stay room-
     "Unrelated",
   );
 });
+test("comments are signed by the server, and only their author or the owner removes them", async () => {
+  const host = client(),
+    member = client(),
+    third = client();
+  const { user: hostUser } = await signup(host, "NoteHost");
+  const { user: author } = await signup(member, "NoteAuthor");
+  const { user: stranger } = await signup(third, "NoteOther");
+  const { room } = await host("create", { title: "Notes" });
+  const roomId = room.id;
+  for (const send of [member, third])
+    await send("join", await host("invite", { roomId, role: "editor" }));
+  // Send one change made against the current server copy.
+  async function change(send, user, edit) {
+    const sync = { roomId, userId: user.id, clientId: user.name };
+    const doc = apply(new Y.Doc(), await send("sync", sync));
+    const vector = Y.encodeStateVector(doc);
+    edit(doc.getMap("comments"));
+    const update = encode(Y.encodeStateAsUpdate(doc, vector));
+    apply(doc, await send("sync", { ...sync, update }));
+    return doc.getMap("comments").toJSON();
+  }
+  const forged = { name: hostUser.name, userId: hostUser.id };
+  const note = { quote: "", body: "Check", time: 1 };
+  const signed = { ...note, name: author.name, userId: author.id };
+  assert.deepEqual(
+    await change(member, author, (map) => map.set("a", { ...note, ...forged })),
+    { a: signed },
+  );
+  assert.deepEqual(await change(third, stranger, (map) => map.delete("a")), {
+    a: signed,
+  });
+  assert.deepEqual(await change(host, hostUser, (map) => map.delete("a")), {});
+  const state = db.prepare("SELECT state FROM rooms WHERE id=?").get(roomId);
+  const replay = new Y.Doc();
+  for (const { payload } of db
+    .prepare("SELECT payload FROM updates WHERE roomId=? ORDER BY id")
+    .all(roomId))
+    Y.applyUpdate(replay, payload);
+  const saved = new Y.Doc();
+  Y.applyUpdate(saved, state.state);
+  assert.deepEqual(
+    replay.getMap("comments").toJSON(),
+    saved.getMap("comments").toJSON(),
+  );
+});
+
 test("reject malformed batches and roll back a late failure across state, history, activity and presence", async (t) => {
   const send = client();
   const { user } = await signup(send, "Atomic");

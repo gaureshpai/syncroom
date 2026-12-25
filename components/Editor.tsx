@@ -47,6 +47,7 @@ type Props = {
   user: { id: string; name: string; email: string };
   title: string;
   readOnly: boolean;
+  owner?: boolean;
   peers: Peer[];
   onHistory?: () => void;
   onCursor: (
@@ -256,14 +257,21 @@ function Action({
   );
 }
 
-type Note = { name: string; quote: string; body: string; time: number };
+type Note = {
+  name: string;
+  quote: string;
+  body: string;
+  time: number;
+  userId?: string;
+};
 function Comments({
   editor,
   doc,
   user,
   readOnly,
+  owner,
   close,
-}: Pick<Props, "doc" | "user" | "readOnly"> & {
+}: Pick<Props, "doc" | "user" | "readOnly" | "owner"> & {
   editor: Editor;
   close: () => void;
 }) {
@@ -302,6 +310,8 @@ function Comments({
               quote,
               body: message.trim(),
               time: Date.now(),
+              // The server corrects this and the name if they are not ours.
+              userId: user.id,
             });
             setMessage("");
           }}
@@ -333,11 +343,12 @@ function Comments({
             <strong>{note.name}</strong>
             {note.quote && <blockquote>{note.quote}</blockquote>}
             <p>{note.body}</p>
-            {!readOnly && (
-              <button type="button" onClick={() => notes.delete(id)}>
-                Resolve
-              </button>
-            )}
+            {!readOnly &&
+              (owner || !note.userId || note.userId === user.id) && (
+                <button type="button" onClick={() => notes.delete(id)}>
+                  Resolve
+                </button>
+              )}
           </article>
         );
       })}
@@ -349,6 +360,7 @@ export default function RoomEditor({
   user,
   title,
   readOnly,
+  owner,
   peers,
   onHistory,
   onCursor,
@@ -767,6 +779,7 @@ export default function RoomEditor({
             editor={editor}
             user={user}
             readOnly={readOnly}
+            owner={owner}
             close={() => setComments(false)}
           />
         )}

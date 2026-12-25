@@ -939,6 +939,7 @@ function Workspace({ initial, user }: { initial: Room; user: User }) {
           doc={doc}
           user={user}
           readOnly={viewer}
+          owner={owner}
           title={room.title}
           peers={peers}
           onHistory={viewer ? undefined : () => setModal("Version history")}
