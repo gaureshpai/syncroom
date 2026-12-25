@@ -9,7 +9,7 @@ node scripts/smoke-test.mjs
 pnpm test:legacy
 ```
 
-This run used synthetic users and disposable databases. The original LAN process stayed separate. The Windows production build ran from the earlier editor worktree with installed locked dependencies, no production environment file and a separate .next directory. No hosted deployment or migration ran.
+This run used synthetic users and disposable databases. The Windows production build ran from the earlier editor worktree with installed locked dependencies, no production environment file and a separate .next directory. No hosted deployment or migration ran.
 
 ## Reproduce
 
@@ -91,7 +91,7 @@ No real Google consent, confirmation email, hosted API, live Storage policy, pro
 
 ## PR follow-up
 
-Codex identified a failed-storage downgrade path. The added browser test makes outbox writes throw QuotaExceededError, edits offline, demotes the writer and reconnects. It verifies read-only status, exact downloaded draft text, an unchanged owner document and an active unload guard. This protects an open tab. It cannot recover memory after tab closure. CodeRabbit supplied a walkthrough on the free plan with no inline fixes.
+Review identified a failed-storage downgrade path. The added browser test makes outbox writes throw QuotaExceededError, edits offline, demotes the writer and reconnects. It verifies read-only status, exact downloaded draft text, an unchanged owner document and an active unload guard. This protects an open tab. It cannot recover memory after tab closure. CodeRabbit supplied a walkthrough on the free plan with no inline fixes.
 
 The migration tests now reject unattached snapshots and updates, unconfirmed member accounts and converted documents over the default Vercel limit. Both legacy fixture layouts passed the added checks. No production rows or credentials were used. On PR head 89467cd the parent GitHub Actions workflow passed 112 regression tests and 62 browser cases. The subsequent local ten-case host and Docker suites passed, including the quota test. Docker also verified a fresh login and the persisted document after restart. The original nine-case results in the table predate that change.
 
@@ -134,7 +134,7 @@ Local focused run, four of four passed. Each row below uses milliseconds relativ
 
 ## Independent review and follow-up
 
-The server and editor agents used GPT-6.3 Astra for database, route, sign-in, conversion and test work. GPT-6 Luna reviewed the legacy behavior and drafted comparison models. The parent integrated the code, revised the models and ran the combined checks. The editor review led to required configuration validation in health, canonical-site rejection before sign-in, a shared server sync deadline and a longer client deadline, and explicit duplicate acknowledgments. Polling cost remains a deployment concern.
+The editor review led to required configuration validation in health, canonical-site rejection before sign-in, a shared server sync deadline and a longer client deadline, and explicit duplicate acknowledgments. Polling cost remains a deployment concern.
 
 An additional headless run passed four of five tests. In the second offline round the trace showed that the three pages agreed on the wrong insertion point for the test setup. The new suffix was at the beginning after reload. The test now navigates with Control+End and verifies that no document text remains after the caret before typing. It retains the original convergence and formatting assertions. To stress this scenario separately, run
 
@@ -144,11 +144,7 @@ An additional headless run passed four of five tests. In the second offline roun
 
 After that fix the full host suite passed 5/5, the targeted repetition passed 3/3, and Docker passed 5/5 plus restart. The mixed-engine run and a second fresh headed run on port 63856 passed as well. Chrome, Edge and Brave again reported page zoom 1 and visual scale 1 at start and finish. These historical results predate relocation.
 
-## Tooling and sources
-
-The requested [poteto-mode](https://github.com/cursor/plugins/tree/559923e0c8236ab1ca43d0ccf56a634248053548/pstack/skills/poteto-mode) Markdown installation contains 25 files verified against Git blob hashes. Build the Lever led to the reusable migration rehearsal. Make Operations Idempotent led to retry and duplicate checks. Prove It Works led to verification of persisted text after process and container restarts. The [bro](https://github.com/cursor/plugins/tree/main/pstack/skills/bro) instructions were read and applied to simplify explanations and the approval steps. Cursor-specific agent types, commands and executable helpers were not installed or used. Both skills are now listed by Codex.
-
-## Main-worktree follow-up
+## Test runner diagnostics
 
 The initial Node 24 smoke bootstrap exited 7 before the first test. The compiled backend imported lib/hosted/mail.mjs, absent from the explicit source list in the earlier smoke script, now scripts/editor-smoke.mjs. The original failed tree contained auth.mjs and backend.mjs only in that directory. Adding lib/hosted/mail to the list fixed the import. A later shell that printed a failing log and exited successfully was excluded from passing evidence.
 

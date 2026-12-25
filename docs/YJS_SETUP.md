@@ -9,7 +9,7 @@ in Supabase Postgres.
 
 ## Configure Supabase
 
-1. Create a free Supabase project.
+1. Use an empty, isolated Supabase project. For existing data, first follow the [legacy rollout checklist](ROLLOUT.md).
 2. Open the Supabase SQL editor.
 3. Run [`supabase/schema.sql`](../supabase/schema.sql).
 4. Copy the project URL and publishable key from **Project Settings**, **API**.
@@ -24,7 +24,7 @@ SUPABASE_SERVICE_ROLE_KEY=your-server-only-service-role-key
 
 6. Start the app with `pnpm dev`.
 
-The app first requires a Supabase magic link. After sign in, create or join a
+Sign in with Supabase, then create or join a
 room with its code and password. The editor remains locked until the room is
 authorized, the authenticated server append-readiness check succeeds, and the
 Realtime provider reports `synced`. Missing server credentials or SQL keeps editing
@@ -33,8 +33,7 @@ disabled. Run the entire `supabase/schema.sql` for fresh or existing databases (
 
 ## Deploy to Vercel
 
-Add the public URL/key/site URL and server-only service-role key to the Vercel project for Preview and
-Production, then redeploy. No custom WebSocket server URL is needed:
+Configure each environment with its own project URL, publishable key, site URL and server-only service-role key. Keep production credentials out of previews. No custom WebSocket server URL is needed:
 
 ```env
 NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co

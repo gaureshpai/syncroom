@@ -1,55 +1,36 @@
-# Syncroom hosted setup and operations
+# Hosted editor setup
 
-The site defaults to legacy mode. The editor needs an explicit backend. The existing LAN process uses a separate disposable database. Switching a new process to Supabase does not import SQLite or legacy rooms. Keep its origin and storage separate. The earlier NEXT_PUBLIC settings do not select this backend.
-
-## What was observed
-
-Read-only inspection in Brave confirmed the **PRODUCTION** main branch of Syncroom. The following production details were reported by the operator. The dashboard listed no migrations or backups. The legacy room and Yjs tables were present and three rooms were visible. Two Email-provider rows were visible. An estimated footer cannot establish the total account count. No identities were imported. Confirm email and new signups were on. Google was off and both credential fields were empty. Storage showed “Create a file bucket” with no buckets listed.
-
-Initially only Realtime showed Unhealthy. Database, PostgREST, Auth, Storage and Edge Functions showed Healthy. Both Realtime and overall health returned to Healthy without intervention. The cause is unknown. The editor uses HTTP polling and does not depend on Realtime. An initial Google Cloud search found no matching project. After propagation the operator confirmed the single new Google Cloud project **Syncroom** under **No organization**, selected in Brave. At that point no OAuth settings had changed. No unrelated project was selected. These observations do not establish a safe hosted test target.
-
-Later the operator created the approved client and reported Google Enabled in Supabase, External / Testing with one Google test user. The selected scopes and loopback redirects need a final read-back. No live sign-in was exercised. The Google publishing button remains disabled pending branding. See [production gates](RELEASE.md).
+The hosted editor uses Supabase Auth, Postgres and private Storage. The server synchronizes documents over HTTP. Starting the server does not import legacy rooms or local SQLite accounts.
 
 ## Production configuration
 
-The owner selected the existing production project after reviewing isolation options. No staging project was created. Production OAuth changes are limited to the approved identity settings. The database installation, object store, sign-in and cutover are separate actions.
+Use an isolated project for rehearsal. Treat any environment sharing a production database as production. Keep project identifiers, account inventories, deployment logs and credentials in private operational records.
 
-| Setting | Approved value |
-| --- | --- |
-| Google Cloud | Syncroom under No organization, angular-concord-518516-b0 |
-| Branding and audience | Syncroom, External, Testing, signed-in account for support, contact and testing |
-| Scopes | openid, userinfo.email, userinfo.profile |
-| Web client | Syncroom Production Web |
-| App origin | http://127.0.0.1:3300 |
-| Supabase project | Syncroom main PRODUCTION, iifcgdhxnzbebcphqtqe |
-| Google authorized redirect URI | https://iifcgdhxnzbebcphqtqe.supabase.co/auth/v1/callback |
-| Supabase additional redirect | http://127.0.0.1:3300/api/auth/callback |
-| Existing Supabase Site URL | http://localhost:3000 |
-
-Google redirects to Supabase. Supabase redirects the browser to the app callback. Only the Web client ID and secret belong in the Google provider form in Supabase. Leave nonce validation enabled. Keep email signups and Confirm email enabled. Use the standard confirmation URL template for PKCE email confirmation. Never send a secret in a chat, a redirect or an app bundle.
-
-The server needs these settings for the new hosted backend. These placeholders do not constitute a working production deployment. Use a clean checkout and an authorized isolated target. These example public and server URLs must match after normalization. Set the confirmation flag only after SQL fence verification for the selected launch path. The active LAN process remains on SQLite.
+1. Choose one canonical HTTPS origin. Use the same origin for the public and server site URLs and the Supabase Auth Site URL. Allow the exact app callback, for example `https://app.example.com/api/auth/callback`. Allow loopback callbacks only for approved local testing.
+2. For Google sign-in, configure a Web client with the app origin and the exact callback from the Supabase provider settings, typically `https://your-project.supabase.co/auth/v1/callback`. Request only openid, email and profile. Restrict testing to authorized accounts. Review [branding and audience](RELEASE.md#google-branding-and-audience) before expanding access.
+3. Enter the Google client ID and secret in the Supabase provider settings. Keep nonce validation and email confirmation enabled. Use the standard confirmation URL template for PKCE email confirmation.
+4. Replace the example values below in the deployment environment. Keep server keys private. Public and server project URLs must match. Leave SYNCROOM_CUTOVER unset until the selected launch path and SQL fence have been verified.
 
 ~~~dotenv
 SYNCROOM_SITE_MODE=editor
 SYNCROOM_BACKEND=supabase
 SYNCROOM_CUTOVER=confirmed
-NEXT_PUBLIC_SUPABASE_URL=https://iifcgdhxnzbebcphqtqe.supabase.co
-NEXT_PUBLIC_SITE_URL=http://127.0.0.1:3300
+NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
+NEXT_PUBLIC_SITE_URL=https://app.example.com
 NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<project-publishable-key>
-SYNCROOM_SITE_URL=http://127.0.0.1:3300
-SUPABASE_URL=https://iifcgdhxnzbebcphqtqe.supabase.co
+SYNCROOM_SITE_URL=https://app.example.com
+SUPABASE_URL=https://your-project.supabase.co
 SUPABASE_PUBLISHABLE_KEY=<project-publishable-key>
 SYNCROOM_SUPABASE_SECRET_KEY=<server-only-secret>
 ~~~
 
-Before enabling the new document backend, verify an independent backup and restoration and inspect role grants, RLS and the Data API. The proposed installation uses [standalone-v2.sql](../supabase/standalone-v2.sql), a private syncroom-v2-files bucket with 5 MiB limit and no direct browser grants. Check broad object policies first. No legacy data moves on startup. The [cutover check](../lib/cutover.ts) requires verified write fences and exactly one launch path. Choose [conversion](MIGRATION.md) or the fresh start below. See [database checks](supabase-db.md).
+Before enabling the new document backend, verify an independent backup and restoration and inspect role grants, RLS and the Data API. The hosted editor requires [standalone-v2.sql](../supabase/standalone-v2.sql), a private syncroom-v2-files bucket with 5 MiB limit and no direct browser grants. Check broad object policies first. No legacy data moves on startup. The [cutover check](../lib/cutover.ts) requires verified write fences and exactly one launch path. Choose [conversion](MIGRATION.md) or the fresh start below. See [database checks](supabase-db.md).
 
 ### Fresh start on the shared append database
 
-Existing Auth accounts remain usable. Old rooms, memberships and invites stay outside the new dashboard. Both environments share the freeze and any new hosted data. Use isolated fixtures for development.
+Existing Auth accounts remain usable. Old rooms, memberships and invites stay outside the new dashboard. Every deployment sharing the database is affected by the freeze and subsequent writes. Use isolated fixtures for development.
 
-1. Stop both environments, old deployments, jobs and direct writers. Preserve drafts and drain requests. Pause cascading Auth changes. Restrict traffic during maintenance. Audit legacy reads separately because triggers block writes only.
+1. Stop all connected environments, old deployments, jobs and direct writers. Preserve drafts and drain requests. Pause cascading Auth changes. Restrict traffic during maintenance. Audit legacy reads separately because triggers block writes only.
 2. Install the matching standalone SQL above. Verify only service_role among API roles can execute the RPC and no API role has direct private schema access. Check the bucket is private, empty and limited to 5242880 bytes. Stop on existing v2 data, mapping, marker or fences. Keep the confirmation flag unset.
 3. Run [fresh-start.sql](../supabase/fresh-start.sql) once as owner in its own transaction. It takes the exclusive cutover lock, locks six legacy tables, requires ten empty v2 tables, creates a private marker and verifies six statement triggers before commit. No conversion or synthetic mapping occurs. Stop on any error and inspect the outcome before retrying.
 4. Verify `select public.syncroom_v2(null, '{"action":"cutover"}'::jsonb);` returns `{"fenced":true}` under Read Committed. Confirm the empty target and retained legacy totals. Only then activate the Production editor configuration. Check /api/health for 200, ok and supabase. Test the empty dashboard, create, save, reload and access denial with approved accounts.
@@ -57,7 +38,7 @@ Existing Auth accounts remain usable. Old rooms, memberships and invites stay ou
 
 Local rehearsals use `pnpm test:migration` and, after building, `node scripts/test-hosted.mjs --fresh` with disposable PostgreSQL, fixture Auth and simulated Storage.
 
-With installed dependencies run `pnpm build`, then `pnpm start --hostname 127.0.0.1 --port 3300`. The health endpoint checks configuration, database RPC access and private bucket visibility. It cannot establish that Google consent, email delivery or Storage policies work. Redact URL queries, cookies, headers and bodies from logs. Keep credentials out of public environment variables. Use HTTPS beyond loopback.
+For a local rehearsal, set both site URLs to http://127.0.0.1:3300 and allow its exact callback on the isolated project. With installed dependencies run `pnpm build`, then `pnpm start --hostname 127.0.0.1 --port 3300`. The health endpoint checks configuration, database RPC access and private bucket visibility. It cannot establish that Google consent, email delivery or Storage policies work. Redact URL queries, cookies, headers and bodies from logs. Keep credentials out of public environment variables. Use HTTPS beyond loopback.
 
 ## Architecture and limits
 

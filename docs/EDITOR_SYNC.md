@@ -8,7 +8,7 @@ This guide covers the editor with SQLite. The site starts in legacy mode unless 
 
 ## Audit
 
-The initial Git revision `8dc64ab` described an educational room sandbox with local tab collaboration, sample presence, comments, activity and a learning map. By `f134f57` the implementation required Supabase authentication, Realtime and Postgres. The setup guide still described magic links while the app had evolved to password sign-in. The previous room provider seeded plain Y.Text from a string and stored titles in a Y.Map. The old smoke script searched source files for expected text. The locally cached origin/audit/01-retire-legacy-api docs/AUDIT.md and docs/ROLLOUT.md describe 35 stacked audit branches, membership, acknowledgements, recovery and coordinated hosted migration. The standalone working tree is based on f134f57. At the follow-up check, the local origin/master reference had advanced to 7867c69. This historical audit predates relocation. The current site preserves the legacy implementation as the default mode. The measurements below and in [prior results](VERIFICATION.md) predate consolidation.
+Legacy rooms store plain Y.Text and a title in Y.Map. The [legacy audit](AUDIT.md) and [rollout guide](ROLLOUT.md) cover membership, acknowledgements and recovery. The measurements below and in [prior results](VERIFICATION.md) predate consolidation.
 
 ## Reproduce
 
@@ -28,7 +28,7 @@ Windows, Node 24.11.1, pnpm 11.9.0, Next 16.5.3, React 19.3.1 and Yjs 13.6.33. P
 | pnpm format:check and git diff --check | Passed. |
 | pnpm lint | Passed with zero warnings or errors across 33 files. All 15 print style overrides were removed. The lint command now fails on warnings. Node reports experimental SQLite and type stripping APIs. |
 
-Three GPT-6.3 Astra subagents implemented the server, editor and shell. Cross-review caught continuous-typing delays, queued changes on downgrade and insecure-context UUID usage. An independent GPT-6 Luna review flagged the unverified account identifiers, bearer invitations and persistent disk requirement. Local accounts and private links deliberately replace hosted identity verification and email delivery. No QNT agent was available. Quint models were run as an additional validation method. No trusted poteto mode skill was found.
+Review identified typing delays, pending edits after a role downgrade and UUID generation in insecure contexts. SQLite mode uses local accounts, bearer invitations and persistent disk storage. See [model checks](MODELS.md) for validation limits.
 
 The original browser run used independent Chromium sessions on one machine. Follow-up results appear below. The desktop editor is a flowing page with print and HTML/text export. Full Google Docs pagination, tracked suggestions, DOCX fidelity, anchored comment threads, and a version restore UI are outside this build.
 

@@ -147,7 +147,7 @@ In Supabase Auth:
 
 - Enable the Email provider and **Confirm Email**, and verify a new staging signup must confirm mailbox ownership before signing in. Addressed invitations rely on the authenticated account email; disabling confirmation implicitly confirms addresses without proving ownership. Review existing accounts created while confirmation was disabled before trusting those addresses. See [Supabase general configuration](https://supabase.com/docs/guides/auth/general-configuration).
 
-- Set Site URL to the exact verified production app origin. Repository documentation currently names `https://syncroom-omega.vercel.app`; confirm it against actual deployment metadata before using it.
+- Set Site URL to the exact verified production app origin. Confirm the origin against current deployment metadata before using it.
 - Allow the production root redirect and only the development/preview roots you actually use. Magic links, recovery and invite links redirect to `/`; invitation links include `inviteToken`. Test that Auth preserves this query parameter. Preview browser callbacks use the browser origin; the server invitation path uses `VERCEL_URL` in Preview or `NEXT_PUBLIC_SITE_URL` elsewhere.
 - Use a narrowly scoped preview redirect policy or explicit preview URLs. Do not use an unrestricted global wildcard. Add `http://localhost:3000/` only when local development is needed.
 - Configure and test Supabase Auth email delivery and the appropriate Magic Link and password recovery templates. The repository magic-link template is `supabase/email-template.html`. Resend invitation delivery is separate from ordinary Supabase Auth email delivery.
