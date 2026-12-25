@@ -347,11 +347,11 @@ export async function start({ live = true, secret = "", env = {} } = {}) {
     };
     self.close = () => {
       tabs.delete(self);
-      return (typeof room === "function" ? room : room.close)();
+      room.close();
     };
     self.move = (cursor) => {
       self.cursor = cursor;
-      room.moved?.();
+      room.moved();
     };
     self.text = () => self.view.doc?.getXmlFragment("content").toString() ?? "";
     self.notes = () => self.view.doc.getMap("comments").toJSON();

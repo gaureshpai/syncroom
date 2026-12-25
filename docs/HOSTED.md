@@ -30,6 +30,14 @@ Before enabling the new document backend, verify an independent backup and resto
 
 Run [live-sync-v2.sql](../supabase/live-sync-v2.sql) once in the SQL editor as postgres, after standalone-v2.sql. It adds to the hosted schema, replaces no existing function and is safe to reapply. Try it on an isolated copy first. Deploying the app before or after it is safe.
 
+### Optional live updates
+
+With the SQL above installed, set SYNCROOM_REALTIME_SIGNING_KEY (server only, sensitive) to deliver changes through Supabase Realtime. Use a private signing key that the project trusts, as a JWK with its kid, or the project's shared JWT secret. Prefer a separate imported key, since the shared secret can sign any role. Redeploy after setting it. Remove it to return to polling.
+
+Edits still go through the server route. After each save the database announces the new version number on the room's private topic, and listening tabs then read the change through the server, which checks access again. Announcements never contain document text, names or user IDs. A tab gets a token for that one topic, valid for five minutes, and never sees the sign-in token. Removing a member changes the room's topic, so a connection they keep open receives nothing further. A listening tab still checks every 8 seconds. If the channel cannot open or drops, it returns to checking every 1.2 seconds and tries the channel again later.
+
+Supabase counts one message per announcement and one per listener. Saves, arrivals, cursor moves without typing and role changes are announced. Watch the project's message and connection quota.
+
 ### Fresh start on the shared append database
 
 Existing Auth accounts remain usable. Old rooms, memberships and invites stay outside the new dashboard. Every deployment sharing the database is affected by the freeze and subsequent writes. Use isolated fixtures for development.

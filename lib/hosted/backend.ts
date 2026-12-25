@@ -1,6 +1,7 @@
 import { mailConfiguration, sendInvitation } from "./mail";
 import { type NextRequest, NextResponse } from "next/server";
 import { type Input, RequestError } from "../server/auth";
+import { listenPass } from "./listen";
 import { mergeDocument, seed } from "../server/rooms";
 import {
   HostedAuthError,
@@ -127,20 +128,26 @@ async function sync(actor: string, input: Input) {
   const signal = AbortSignal.timeout(30000);
   // A conflict invalidates both the merged snapshot and the outgoing delta.
   for (let attempt = 0; attempt < 8; attempt++) {
-    const { state, version, role, peers } = await readRoom(
+    const { state, version, role, peers, topic } = await readRoom(
       actor,
       { roomId, clientId, cursor, known, writing: update !== undefined },
       signal,
     );
+    // A tab names the topic it hears. Answer when that is no longer the room's.
+    const live =
+      topic && typeof input.topic === "string" && input.topic !== topic
+        ? listenPass(topic)
+        : undefined;
     // Nothing was saved since the version this tab already holds.
     if (state === undefined && update === undefined && version === known)
-      return { role, peers, version };
+      return { role, peers, version, live };
     const bytes = Buffer.from(state, "base64");
     const { merged, delta } = mergeDocument(bytes, input);
     const reply = {
       role,
       peers,
       version,
+      live,
       update: Buffer.from(delta).toString("base64"),
     };
     if (isVercel()) {

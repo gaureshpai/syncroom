@@ -62,12 +62,13 @@ lock table ${sources(append)
     .join(",")} in access exclusive mode;
 do $$ begin if (to_regclass('public.yjs_updates') is not null) <> ${append} then raise exception 'History schema changed'; end if; end $$;`;
 }
+// The optional live-sync-v2.sql adds a random topic, which is not room data.
 const fingerprint =
   "sha256(convert_to(jsonb_build_array(" +
   v2
     .map(
       (t) =>
-        "(select jsonb_agg(to_jsonb(x) order by to_jsonb(x)) from " +
+        "(select jsonb_agg(to_jsonb(x)-'live_topic' order by to_jsonb(x)-'live_topic') from " +
         schema +
         "." +
         t +

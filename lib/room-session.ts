@@ -1,4 +1,6 @@
 import * as Y from "yjs";
+import type { ListenPass } from "./hosted/listen";
+import { type Listener, listen } from "./live-updates";
 
 function encode(bytes: Uint8Array) {
   let s = "";
@@ -58,6 +60,17 @@ export function openRoom({
   let sequence = 0;
   let known: number | undefined;
   let fullReadAt = 0;
+  // Announcements only decide when to ask the server. If they stop, the tab
+  // returns to regular polling, so nothing depends on them arriving.
+  let live: Listener | undefined;
+  let joined = false;
+  let askAt = 0;
+  let failures = 0;
+  let heard = 0;
+  let again = false;
+  let startedAt = 0;
+  let due = 0;
+  let lastCursor = "null";
   let writable = false;
   let timer: ReturnType<typeof setTimeout>,
     active = true,
@@ -110,7 +123,50 @@ export function openRoom({
   };
   function schedule(ms: number) {
     clearTimeout(timer);
+    due = Date.now() + ms;
     if (active) timer = setTimeout(exchange, ms);
+  }
+  /** Bring the next exchange forward, never back. */
+  function soon(ms: number) {
+    if (busy) again = true;
+    else if (Date.now() + ms < due) schedule(ms);
+  }
+  function mute() {
+    live?.stop();
+    live = undefined;
+    joined = false;
+  }
+  function follow(pass: ListenPass) {
+    askAt = Date.now() + Math.max(10, pass.ttl - 60) * 1000;
+    if (live?.topic === pass.topic) return live.renew(pass.token);
+    mute();
+    const current = listen(
+      pass,
+      (event, payload) => {
+        if (!active || live !== current) return;
+        // At most four reads a second, however fast others type.
+        const gap = Math.max(0, startedAt + 250 - Date.now());
+        if (event === "saved") {
+          const version = Number(payload.version);
+          if (version <= (known ?? -1)) return;
+          heard = version;
+          if (!busy) soon(gap);
+        } else if (payload.clientId !== clientId) soon(gap);
+      },
+      (ok) => {
+        if (!active || live !== current) return;
+        joined = ok;
+        if (ok) {
+          failures = 0;
+          // Catch up on anything saved while the channel was opening.
+          return soon(0);
+        }
+        mute();
+        askAt = Date.now() + Math.min(300, 10 * 2 ** failures++) * 1000;
+        soon(1200);
+      },
+    );
+    live = current;
   }
   function changed(update: Uint8Array, origin: unknown) {
     if (origin === "wire" || !active || !writable) return;
@@ -129,7 +185,11 @@ export function openRoom({
   async function exchange() {
     if (!active || busy) return;
     busy = true;
-    let delay = hosted ? 1200 : 450;
+    again = false;
+    startedAt = Date.now();
+    let delay = 1600;
+    const position = cursor();
+    lastCursor = JSON.stringify(position ?? null);
     const count = pending.length;
     const keys = recovered.length;
     const sent = count ? Y.mergeUpdates(pending) : undefined;
@@ -149,10 +209,11 @@ export function openRoom({
           userId,
           roomId,
           clientId,
-          cursor: cursor(),
+          cursor: position,
           vector: encode(Y.encodeStateVector(doc)),
           update: sent && encode(sent),
           known: full ? undefined : known,
+          topic: hosted && Date.now() >= askAt ? "" : live?.topic,
         }),
       });
       if (res.status === 413) {
@@ -204,6 +265,7 @@ export function openRoom({
       if (body.update) Y.applyUpdate(doc, decode(body.update), "wire");
       known = body.version;
       if (full) fullReadAt = Date.now() + fullReadEvery;
+      if (body.live) follow(body.live);
       if (sent) {
         pending.splice(0, count);
         if (!pending.length) durable = true;
@@ -232,9 +294,21 @@ export function openRoom({
             ? "Check local edits"
             : viewerDraft || "Saved",
       });
-      if (pending.length) delay = 20;
+      // Presence lasts 12 seconds, so even a listening tab checks in by then.
+      delay = pending.length
+        ? 20
+        : again || heard > (known ?? -1)
+          ? 250
+          : !hosted
+            ? 450
+            : joined
+              ? 8000
+              : 1200;
+      heard = 0;
     } catch {
-      delay = 1600;
+      // The channel may be dead too. Start a new one once the server answers.
+      mute();
+      askAt = 0;
       patch({
         peers: [],
         status: !ready
@@ -248,7 +322,8 @@ export function openRoom({
     } finally {
       clearTimeout(timeout);
       busy = false;
-      schedule(delay);
+      if (active) schedule(delay);
+      else mute();
     }
   }
   function guard(event: BeforeUnloadEvent) {
@@ -261,13 +336,20 @@ export function openRoom({
   const wake = () => schedule(0);
   events.addEventListener("online", wake);
   void exchange();
-  return () => {
-    active = false;
-    clearTimeout(timer);
-    controller?.abort();
-    events.removeEventListener("online", wake);
-    events.removeEventListener("beforeunload", guard);
-    doc.off("update", changed);
-    doc.destroy();
+  return {
+    /** Share a new cursor position without waiting for the next check. */
+    moved() {
+      if (joined && JSON.stringify(cursor() ?? null) !== lastCursor) soon(400);
+    },
+    close() {
+      active = false;
+      mute();
+      clearTimeout(timer);
+      controller?.abort();
+      events.removeEventListener("online", wake);
+      events.removeEventListener("beforeunload", guard);
+      doc.off("update", changed);
+      doc.destroy();
+    },
   };
 }
