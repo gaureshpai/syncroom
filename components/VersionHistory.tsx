@@ -1,5 +1,6 @@
 "use client";
 
+import { LoadingScreen } from "./LoadingScreen";
 import { useEffect, useState } from "react";
 import * as Y from "yjs";
 
@@ -155,7 +156,7 @@ export default function VersionHistory({
         {!saved && <p>Wait for Saved before creating a version.</p>}
       </form>
       {error && <p role="alert">{error}</p>}
-      {busy && <p>Working…</p>}
+      {busy && <LoadingScreen size="inline" label="Working…" />}
       {preview && (
         <section>
           <h3>

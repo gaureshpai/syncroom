@@ -1,3 +1,4 @@
+import { NavigationLoading } from "../components/NavigationLoading";
 import { configuredSiteUrl } from "../lib/site-url";
 import type { Metadata } from "next";
 import { connection } from "next/server";
@@ -45,7 +46,10 @@ export default async function RootLayout({
   await connection();
   return (
     <html lang="en" data-site={siteMode()}>
-      <body>{children}</body>
+      <body>
+        {children}
+        <NavigationLoading />
+      </body>
     </html>
   );
 }

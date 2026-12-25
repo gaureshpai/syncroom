@@ -1,5 +1,6 @@
 "use client";
 
+import { LoadingScreen } from "./LoadingScreen";
 import { type Editor, Extension } from "@tiptap/core";
 import Collaboration from "@tiptap/extension-collaboration";
 import Highlight from "@tiptap/extension-highlight";
@@ -457,7 +458,8 @@ export default function RoomEditor({
     document.addEventListener("keydown", shortcut);
     return () => document.removeEventListener("keydown", shortcut);
   }, [editor]);
-  if (!editor || editor.isDestroyed) return null;
+  if (!editor || editor.isDestroyed)
+    return <LoadingScreen size="panel" label="Preparing editor…" />;
   const chain = () => editor.chain().focus();
   const style = editor.getAttributes("textStyle");
   const level = editor.getAttributes("heading").level || 0;

@@ -1,0 +1,118 @@
+.curtain {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  overflow: auto;
+  pointer-events: none;
+}
+.loader {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  font:
+    500 14px / 1.5 "Segoe UI",
+    system-ui,
+    sans-serif;
+  color: #425779;
+  text-align: center;
+}
+.page {
+  min-height: 100dvh;
+  padding: 28px;
+  background:
+    radial-gradient(ellipse at 50% 42%, #fff 16%, transparent 68%),
+    linear-gradient(130deg, #eef5ff, #fafcff 54%, #e8f8f4);
+}
+.page strong {
+  font-size: clamp(26px, 4vw, 32px);
+  letter-spacing: -0.045em;
+  color: #152c54;
+  line-height: 1.2;
+}
+.art {
+  width: 140px;
+  height: auto;
+  overflow: visible;
+}
+.page::after {
+  content: "";
+  width: 164px;
+  height: 3px;
+  border-radius: 4px;
+  margin-top: 14px;
+  background:
+    linear-gradient(
+      90deg,
+      transparent 28%,
+      #2665d9 45%,
+      #009887 55%,
+      transparent 72%
+    )
+    100% 0 / 350% 100% no-repeat #dce8fa;
+  animation: sweep 2s ease-in-out infinite;
+}
+.panel {
+  flex: 1;
+  min-height: min(36dvh, 260px);
+  padding: 24px;
+}
+.panel .art {
+  width: 98px;
+}
+.inline {
+  flex-direction: row;
+  justify-content: flex-start;
+  gap: 6px;
+  margin-block: 12px;
+}
+.inline .art {
+  width: 38px;
+}
+.line {
+  stroke-dasharray: 1;
+  animation: write 2.6s ease-in-out infinite;
+}
+.line:last-child {
+  animation-delay: 0.35s;
+}
+.mint {
+  animation: collaborate 2.6s ease-in-out infinite;
+}
+.coral {
+  animation: collaborate 2.6s ease-in-out -0.9s infinite reverse;
+}
+@keyframes write {
+  0%,
+  100% {
+    stroke-dashoffset: 0.8;
+  }
+  45%,
+  70% {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes collaborate {
+  0%,
+  100% {
+    transform: translate(-4px, 6px);
+  }
+  50% {
+    transform: translate(10px, -6px);
+  }
+}
+@keyframes sweep {
+  to {
+    background-position: 0% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .loader::after,
+  .loader .art * {
+    animation: none;
+  }
+  .page::after {
+    background: #2665d9;
+  }
+}

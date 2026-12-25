@@ -745,9 +745,6 @@ time {
   padding: 40px;
   box-shadow: 0 16px 50px #1b28300d;
 }
-.loading-card {
-  text-align: center;
-}
 .lobby-content .eyebrow {
   display: block;
   margin: 22px 0 12px;

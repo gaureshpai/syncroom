@@ -1,10 +1,11 @@
 "use client";
+import { LoadingScreen } from "./LoadingScreen";
 import dynamic from "next/dynamic";
 import { useState } from "react";
 
 const Syncroom = dynamic(() => import("./Syncroom"), {
   ssr: false,
-  loading: () => <div className="sr-empty">Opening Syncroom…</div>,
+  loading: () => <LoadingScreen />,
 });
 export default function EditorHome({
   showDrafts = true,

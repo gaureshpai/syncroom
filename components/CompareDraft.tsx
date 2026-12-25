@@ -1,3 +1,4 @@
+import { Columns2 } from "lucide-react";
 import { useRef, useState } from "react";
 
 /** Compare an old Download text export locally. Never upload or apply it automatically. */
@@ -8,11 +9,20 @@ export function CompareDraft({ current }: { current: string }) {
   const seq = useRef(0);
   return (
     <>
-      <button type="button" onClick={() => dialog.current?.showModal()}>
-        Compare draft
+      <button
+        className="room-compare"
+        aria-label="Compare draft"
+        title="Compare draft"
+        type="button"
+        onClick={() => dialog.current?.showModal()}
+      >
+        <Columns2 aria-hidden="true" size={17} />
+        <span>Compare draft</span>
       </button>
       <dialog
         ref={dialog}
+        className="room-comparison"
+        aria-label="Compare a local draft"
         style={{
           width: "min(840px,95vw)",
           border: "1px solid #ddd",
@@ -63,9 +73,9 @@ export function CompareDraft({ current }: { current: string }) {
                 ? "Text matches. Check the title and formatting separately."
                 : "Text differs. Review both copies before editing."}
             </p>
-            <div style={{ display: "flex", gap: 12 }}>
+            <div className="room-comparison-panes">
               {["Current document", "Local draft"].map((label, i) => (
-                <label style={{ flex: 1 }} key={label}>
+                <label key={label}>
                   {label}
                   <textarea
                     readOnly
