@@ -1,3 +1,12 @@
+// Anything not listed here is unrestricted on purpose. Limiting scripts or
+// connections needs a check in every browser and site mode first.
+const contentPolicy = [
+  "frame-ancestors 'none'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+].join("; ");
+
 /** Visitors on another production address cannot sign in there, because
  * sessions belong to one origin. Send them to the same page on the real site.
  * Previews keep their own address, and API calls are left to fail closed. */
@@ -27,5 +36,26 @@ const nextConfig = {
   // Keep a single Yjs constructor identity across both sets of server routes.
   serverExternalPackages: ["yjs"],
   redirects: () => canonicalRedirects(),
+  headers: () => [
+    {
+      source: "/:path*",
+      headers: [
+        { key: "Content-Security-Policy", value: contentPolicy },
+        { key: "X-Frame-Options", value: "DENY" },
+        { key: "X-Content-Type-Options", value: "nosniff" },
+        // Invitation links hold a secret in the query.
+        { key: "Referrer-Policy", value: "same-origin" },
+        {
+          key: "Permissions-Policy",
+          value: "camera=(), microphone=(), geolocation=()",
+        },
+      ],
+    },
+    {
+      // Headers set here replace a route's own. Keep the callback's stricter one.
+      source: "/api/auth/callback",
+      headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+    },
+  ],
 };
 export default nextConfig;

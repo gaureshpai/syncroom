@@ -153,6 +153,8 @@ function gateway(db, secret) {
           user_metadata: { name: person.name },
         });
       }
+      if (pathname === "/storage/v1/bucket/syncroom-v2-files")
+        return reply(200, { public: false });
       const [, name] = pathname.match(/^\/rest\/v1\/rpc\/(\w+)$/) ?? [];
       assert.match(name ?? "", /^syncroom_v2(_poll)?$/);
       const { p_actor: actor, p_input: input } = JSON.parse(

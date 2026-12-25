@@ -129,6 +129,14 @@ async function record() {
   await film.route(base + "/walkthrough", (r) =>
     r.fulfill({ contentType: "text/html; charset=utf-8", body: stage }),
   );
+  // The site refuses to be framed. Lift that for this local recording only.
+  await film.route(base + "/?*", async (route) => {
+    const response = await route.fetch();
+    const headers = { ...response.headers() };
+    delete headers["content-security-policy"];
+    delete headers["x-frame-options"];
+    await route.fulfill({ response, headers });
+  });
   const shot = await film.newPage();
   const video = shot.video();
   await shot.goto(base + "/walkthrough");
