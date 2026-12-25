@@ -1,4 +1,5 @@
 import { editorAvailable } from "../../../lib/cutover";
+import { outdatedTab } from "../../../lib/editor-version";
 import { siteMode, unavailable } from "../../../lib/site-mode";
 import { type NextRequest, NextResponse } from "next/server";
 import {
@@ -65,6 +66,13 @@ export async function POST(request: NextRequest) {
     if (!deploymentReady())
       throw new RequestError("Hosted service unavailable.", 503);
     const input = await parse(request);
+    // Refuse before reading or writing. An editor deletes content it does not
+    // know, so an old tab must not receive newer documents either.
+    if (input.action === "sync" && outdatedTab(input.editorVersion))
+      throw new RequestError(
+        "This tab is out of date. Reload it to keep editing. Unsent edits stay in this browser.",
+        409,
+      );
     if (process.env.SYNCROOM_BACKEND === "supabase") {
       checkHostedOrigin(request);
       // Sign-out must clear cookies even during a database outage.

@@ -48,6 +48,7 @@ async function startServer() {
   });`,
   );
   for (const path of [
+    "lib/editor-version",
     "lib/site-mode",
     "lib/health",
     "lib/cutover",

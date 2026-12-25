@@ -3,18 +3,9 @@
 import { LoadingScreen } from "./LoadingScreen";
 import { type Editor, Extension } from "@tiptap/core";
 import Collaboration from "@tiptap/extension-collaboration";
-import Highlight from "@tiptap/extension-highlight";
-import TextAlign from "@tiptap/extension-text-align";
-import {
-  Color,
-  FontFamily,
-  FontSize,
-  TextStyle,
-} from "@tiptap/extension-text-style";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { EditorContent, useEditor } from "@tiptap/react";
-import StarterKit from "@tiptap/starter-kit";
 import {
   absolutePositionToRelativePosition,
   relativePositionToAbsolutePosition,
@@ -48,6 +39,7 @@ import * as Y from "yjs";
 import "./editor.css";
 import { FindBar, FindHighlight } from "./FindBar";
 import { CompareDraft } from "./CompareDraft";
+import { contentExtensions } from "../lib/editor-extensions";
 
 type Peer = { clientId?: string; id: string; name: string; cursor?: unknown };
 type Props = {
@@ -381,16 +373,7 @@ export default function RoomEditor({
         },
       },
       extensions: [
-        StarterKit.configure({
-          undoRedo: false,
-          link: { openOnClick: false, defaultProtocol: "https" },
-        }),
-        TextStyle,
-        FontFamily,
-        FontSize,
-        Color,
-        Highlight,
-        TextAlign.configure({ types: ["paragraph", "heading"] }),
+        ...contentExtensions,
         Collaboration.configure({ document: doc, field: "content" }),
         Cursors,
         FindHighlight,

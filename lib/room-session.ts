@@ -1,5 +1,6 @@
 import * as Y from "yjs";
 import type { ListenPass } from "./hosted/listen";
+import { editorVersion } from "./editor-version";
 import { type Listener, listen } from "./live-updates";
 
 function encode(bytes: Uint8Array) {
@@ -209,6 +210,7 @@ export function openRoom({
           userId,
           roomId,
           clientId,
+          editorVersion,
           cursor: position,
           vector: encode(Y.encodeStateVector(doc)),
           update: sent && encode(sent),
