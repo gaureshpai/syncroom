@@ -79,3 +79,20 @@ test("the public site shows its notices only once the operator has completed the
   assert.equal(response.status, 200);
   assert.match(html, /must confirm contact/);
 });
+
+test("search results, shared links and missing pages describe the site", async () => {
+  const { html } = await page("/");
+  assert.match(html, /name="description" content="Write documents together/);
+  assert.doesNotMatch(html, /learning room|WebSockets/);
+  assert.match(html, /name="twitter:card" content="summary_large_image"/);
+  const image = html.match(/property="og:image" content="([^"]+)"/)?.[1];
+  assert.ok(image);
+  const { pathname, search } = new URL(image);
+  const response = await fetch(app.site + pathname + search);
+  assert.equal(response.headers.get("content-type"), "image/png");
+  assert.ok((await response.arrayBuffer()).byteLength > 5000);
+  const missing = await page("/no-such-page");
+  assert.equal(missing.response.status, 404);
+  assert.match(missing.html, /Page not found/);
+  assert.doesNotMatch(missing.html, /room does not exist/i);
+});

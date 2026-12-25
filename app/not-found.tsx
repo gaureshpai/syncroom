@@ -10,8 +10,9 @@ export default function NotFound() {
     >
       <section style={{ textAlign: "center" }}>
         <p style={{ color: "#3563e9", fontWeight: 700 }}>SYNCROOM</p>
-        <h1>That room does not exist.</h1>
-        <a href="/">Return to the workspace</a>
+        <h1>Page not found</h1>
+        <p>Check the address, or go back to your documents.</p>
+        <a href="/">Open Syncroom</a>
       </section>
     </main>
   );
