@@ -51,7 +51,7 @@ export function startSyncServer(env = process.env) {
     websocketServer.close();
     server.close();
   }
-  return { server, websocketServer, close };
+  return { server, close };
 }
 if (
   process.argv[1] &&
