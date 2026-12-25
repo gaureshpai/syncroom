@@ -3,18 +3,9 @@
 import { LoadingScreen } from "./LoadingScreen";
 import { type Editor, Extension } from "@tiptap/core";
 import Collaboration from "@tiptap/extension-collaboration";
-import Highlight from "@tiptap/extension-highlight";
-import TextAlign from "@tiptap/extension-text-align";
-import {
-  Color,
-  FontFamily,
-  FontSize,
-  TextStyle,
-} from "@tiptap/extension-text-style";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { EditorContent, useEditor } from "@tiptap/react";
-import StarterKit from "@tiptap/starter-kit";
 import {
   absolutePositionToRelativePosition,
   relativePositionToAbsolutePosition,
@@ -48,6 +39,7 @@ import * as Y from "yjs";
 import "./editor.css";
 import { FindBar, FindHighlight } from "./FindBar";
 import { CompareDraft } from "./CompareDraft";
+import { contentExtensions } from "../lib/editor-extensions";
 
 type Peer = { clientId?: string; id: string; name: string; cursor?: unknown };
 type Props = {
@@ -55,6 +47,7 @@ type Props = {
   user: { id: string; name: string; email: string };
   title: string;
   readOnly: boolean;
+  owner?: boolean;
   peers: Peer[];
   onHistory?: () => void;
   onCursor: (
@@ -264,14 +257,21 @@ function Action({
   );
 }
 
-type Note = { name: string; quote: string; body: string; time: number };
+type Note = {
+  name: string;
+  quote: string;
+  body: string;
+  time: number;
+  userId?: string;
+};
 function Comments({
   editor,
   doc,
   user,
   readOnly,
+  owner,
   close,
-}: Pick<Props, "doc" | "user" | "readOnly"> & {
+}: Pick<Props, "doc" | "user" | "readOnly" | "owner"> & {
   editor: Editor;
   close: () => void;
 }) {
@@ -310,6 +310,8 @@ function Comments({
               quote,
               body: message.trim(),
               time: Date.now(),
+              // The server corrects this and the name if they are not ours.
+              userId: user.id,
             });
             setMessage("");
           }}
@@ -341,11 +343,12 @@ function Comments({
             <strong>{note.name}</strong>
             {note.quote && <blockquote>{note.quote}</blockquote>}
             <p>{note.body}</p>
-            {!readOnly && (
-              <button type="button" onClick={() => notes.delete(id)}>
-                Resolve
-              </button>
-            )}
+            {!readOnly &&
+              (owner || !note.userId || note.userId === user.id) && (
+                <button type="button" onClick={() => notes.delete(id)}>
+                  Resolve
+                </button>
+              )}
           </article>
         );
       })}
@@ -357,6 +360,7 @@ export default function RoomEditor({
   user,
   title,
   readOnly,
+  owner,
   peers,
   onHistory,
   onCursor,
@@ -381,16 +385,7 @@ export default function RoomEditor({
         },
       },
       extensions: [
-        StarterKit.configure({
-          undoRedo: false,
-          link: { openOnClick: false, defaultProtocol: "https" },
-        }),
-        TextStyle,
-        FontFamily,
-        FontSize,
-        Color,
-        Highlight,
-        TextAlign.configure({ types: ["paragraph", "heading"] }),
+        ...contentExtensions,
         Collaboration.configure({ document: doc, field: "content" }),
         Cursors,
         FindHighlight,
@@ -784,6 +779,7 @@ export default function RoomEditor({
             editor={editor}
             user={user}
             readOnly={readOnly}
+            owner={owner}
             close={() => setComments(false)}
           />
         )}

@@ -63,6 +63,8 @@ jobs:
         run: pnpm test:e2e
       - name: Exercise editor mode on the same root build
         run: pnpm test:editor
+      - name: Hosted sync with two tabs, with and without the optional SQL
+        run: pnpm test:live
       - name: Prepare disposable PostgreSQL
         run: docker pull postgres:16
       - name: Rehearse backup and restore

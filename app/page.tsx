@@ -3,6 +3,7 @@ import { RoomApp } from "../features/rooms/room-app";
 
 import { connection } from "next/server";
 import Editor, { OutageSignOut } from "../components/EditorHome";
+import { noticesAvailable } from "../lib/operator";
 import { siteMode } from "../lib/site-mode";
 
 export default async function Home() {
@@ -15,6 +16,6 @@ export default async function Home() {
         {mode === "editor" && <OutageSignOut />}
       </main>
     );
-  if (mode === "editor") return <Editor showDrafts={!process.env.VERCEL} />;
+  if (mode === "editor") return <Editor showNotices={noticesAvailable()} />;
   return <RoomApp />;
 }

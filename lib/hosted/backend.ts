@@ -1,6 +1,7 @@
 import { mailConfiguration, sendInvitation } from "./mail";
 import { type NextRequest, NextResponse } from "next/server";
 import { type Input, RequestError } from "../server/auth";
+import { listenPass } from "./listen";
 import { mergeDocument, seed } from "../server/rooms";
 import {
   HostedAuthError,
@@ -56,6 +57,12 @@ export function checkHostedOrigin(request: NextRequest) {
     throw new RequestError("Open Syncroom at " + site + " to sign in.", 403);
 }
 
+class ServiceError extends Error {
+  constructor(readonly status: number) {
+    super("Hosted service request failed.");
+  }
+}
+
 export async function service(path: string, init: RequestInit = {}) {
   const key = process.env.SYNCROOM_SUPABASE_SECRET_KEY;
   if (!deploymentReady() || !key || process.env.SYNCROOM_BACKEND !== "supabase")
@@ -73,7 +80,7 @@ export async function service(path: string, init: RequestInit = {}) {
       ...(init.signal ? [init.signal] : []),
     ]),
   });
-  if (!result.ok) throw Error();
+  if (!result.ok) throw new ServiceError(result.status);
   return result;
 }
 
@@ -87,8 +94,9 @@ export async function rpc(
   actor: string | null,
   input: Input,
   signal?: AbortSignal,
+  name = "syncroom_v2",
 ) {
-  const response = await service("/rest/v1/rpc/syncroom_v2", {
+  const response = await service("/rest/v1/rpc/" + name, {
     method: "POST",
     signal,
     headers: { "Content-Type": "application/json" },
@@ -99,27 +107,51 @@ export async function rpc(
   return data;
 }
 
-async function sync(actor: string, input: Input) {
+// live-sync-v2.sql is optional. Without it PostgREST answers 404, and reads go
+// through syncroom_v2 as before. Look again each minute, not on every poll.
+let pollMissingUntil = 0;
+async function readRoom(actor: string, input: Input, signal: AbortSignal) {
+  if (Date.now() >= pollMissingUntil) {
+    try {
+      return await rpc(actor, input, signal, "syncroom_v2_poll");
+    } catch (error) {
+      if (!(error instanceof ServiceError) || error.status !== 404) throw error;
+      pollMissingUntil = Date.now() + 60000;
+    }
+  }
+  return rpc(actor, { ...input, action: "sync" }, signal);
+}
+
+async function sync(actor: string, name: string, input: Input) {
   const { roomId, clientId, cursor, update } = input;
+  const known = Number.isSafeInteger(input.known) ? input.known : undefined;
   const signal = AbortSignal.timeout(30000);
   // A conflict invalidates both the merged snapshot and the outgoing delta.
   for (let attempt = 0; attempt < 8; attempt++) {
-    const { state, version, role, peers } = await rpc(
+    const { state, version, role, peers, topic } = await readRoom(
       actor,
-      {
-        action: "sync",
-        roomId,
-        clientId,
-        cursor,
-        writing: update !== undefined,
-      },
+      { roomId, clientId, cursor, known, writing: update !== undefined },
       signal,
     );
+    // A tab names the topic it hears. Answer when that is no longer the room's.
+    const live =
+      topic && typeof input.topic === "string" && input.topic !== topic
+        ? listenPass(topic)
+        : undefined;
+    // Nothing was saved since the version this tab already holds.
+    if (state === undefined && update === undefined && version === known)
+      return { role, peers, version, live };
     const bytes = Buffer.from(state, "base64");
-    const { merged, delta } = mergeDocument(bytes, input);
+    const { merged, incoming, delta } = mergeDocument(bytes, input, {
+      id: actor,
+      name,
+      owner: role === "owner",
+    });
     const reply = {
       role,
       peers,
+      version,
+      live,
       update: Buffer.from(delta).toString("base64"),
     };
     if (isVercel()) {
@@ -138,7 +170,7 @@ async function sync(actor: string, input: Input) {
           413,
         );
     }
-    if (merged && !bytes.equals(merged)) {
+    if (merged && incoming && !bytes.equals(merged)) {
       try {
         const committed = await rpc(
           actor,
@@ -147,7 +179,7 @@ async function sync(actor: string, input: Input) {
             roomId,
             version,
             state: Buffer.from(merged).toString("base64"),
-            update,
+            update: Buffer.from(incoming).toString("base64"),
           },
           signal,
         );
@@ -156,6 +188,7 @@ async function sync(actor: string, input: Input) {
           !(committed.version === version && committed.duplicate === true)
         )
           throw Error();
+        reply.version = committed.version;
       } catch (error) {
         if (error instanceof RequestError && error.status === 409) continue;
         throw error;
@@ -192,7 +225,8 @@ export async function hostedPost(request: NextRequest, input: Input) {
     // the target of an access change, so check the expected actor separately.
     if (input.expectedActorId !== undefined && input.expectedActorId !== actor)
       throw new RequestError("Account changed. Reopen Syncroom.", 409);
-    if (action === "sync") return NextResponse.json(await sync(actor, input));
+    if (action === "sync")
+      return NextResponse.json(await sync(actor, session.user.name, input));
     if (
       ["versions", "saveVersion", "previewVersion", "restoreVersion"].includes(
         String(action),

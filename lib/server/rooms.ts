@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import * as Y from "yjs";
+import { type Author, correctComments, savedComments } from "./comments";
 import { digest, field, type Input, newToken, RequestError } from "./auth";
 
 const summary =
@@ -34,14 +35,15 @@ function decode(input: Input, key: "update" | "vector", limit: number) {
   return bytes;
 }
 
-export function mergeDocument(state: Uint8Array, input: Input) {
+export function mergeDocument(state: Uint8Array, input: Input, author: Author) {
   const doc = new Y.Doc();
   Y.applyUpdate(doc, state);
   let delta: Uint8Array;
-  const incoming =
+  let incoming: Uint8Array | null =
     input.update !== undefined ? decode(input, "update", 12000000) : null;
   try {
     if (incoming) {
+      const before = savedComments(doc);
       Y.applyUpdate(doc, incoming);
       if (
         [...doc.share.keys()].some(
@@ -56,6 +58,13 @@ export function mergeDocument(state: Uint8Array, input: Input) {
           .some((node) => !(node instanceof Y.XmlElement))
       )
         throw Error();
+      const received = Y.encodeStateVector(doc);
+      // Save the correction with the update, so replaying the log agrees.
+      if (correctComments(doc, before, incoming, author))
+        incoming = Y.mergeUpdates([
+          incoming,
+          Y.encodeStateAsUpdate(doc, received),
+        ]);
     }
     const vector =
       input.vector !== undefined ? decode(input, "vector", 1000000) : undefined;
@@ -87,7 +96,13 @@ function synchronize(
   if (cursor.length > 4096) throw new RequestError("Cursor too large.");
   const state = db.prepare("SELECT state FROM rooms WHERE id=?").get(id)
     ?.state as Uint8Array;
-  const { merged, incoming, delta } = mergeDocument(state, input);
+  const { merged, incoming, delta } = mergeDocument(state, input, {
+    id: user,
+    name: String(
+      db.prepare("SELECT name FROM users WHERE id=?").get(user)?.name,
+    ),
+    owner: role === "owner",
+  });
   if (merged && incoming) {
     if (!Buffer.from(state).equals(merged)) {
       if (!db.prepare("SELECT 1 FROM updates WHERE roomId=? LIMIT 1").get(id))

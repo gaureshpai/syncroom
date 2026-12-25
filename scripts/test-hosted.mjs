@@ -10,6 +10,7 @@ const Y = process.send ? null : await import("yjs");
 
 import {
   editor,
+  liveSync,
   other,
   owner,
   rpcQuery,
@@ -157,6 +158,7 @@ function gateway() {
     publicBucket: false,
     unverified: null,
     storageCalls: 0,
+    polls: 0,
     conflicts: 0,
     commits: 0,
     crash: null,
@@ -311,7 +313,11 @@ function gateway() {
         }
         return reply(404, {});
       }
-      assert.equal(path, "/rest/v1/rpc/syncroom_v2");
+      const name = path.slice("/rest/v1/rpc/".length);
+      assert.ok(
+        path.startsWith("/rest/v1/rpc/") &&
+          ["syncroom_v2", "syncroom_v2_poll"].includes(name),
+      );
       assert.equal(req.method, "POST");
       const { p_actor: actor, p_input: input } = JSON.parse(
         Buffer.concat(chunks),
@@ -336,11 +342,27 @@ function gateway() {
         probe.events.sqlStarted = performance.now();
       }
       stage = "postgres";
-      const result = JSON.parse(
-        await sql(
-          "set role service_role;select " + rpcQuery(actor, input) + ";",
-        ),
-      );
+      let result;
+      try {
+        result = JSON.parse(
+          await sql(
+            "set role service_role;select " +
+              rpcQuery(actor, input, name) +
+              ";",
+          ),
+        );
+      } catch (error) {
+        // PostgREST answers 404 until the optional live-sync-v2.sql is installed.
+        if (
+          name === "syncroom_v2_poll" &&
+          /function public\.syncroom_v2_poll\(.*does not exist/.test(
+            error.message,
+          )
+        )
+          return reply(404, { code: "PGRST202" });
+        throw error;
+      }
+      if (name === "syncroom_v2_poll") stats.polls++;
       if (probe) {
         probe.events.sqlFinished = performance.now();
         probe.events.sqlStatus = result.status ?? 200;
@@ -751,7 +773,17 @@ async function verify() {
       "PASS legacy owner, editor, nonmember, title, converted content and new write through hosted routes",
     );
     await verifyInFlight(restarted.request, stats, roomId, A, B);
-    await browserFlow(restarted.site, stats);
+    assert.equal(stats.polls, 0);
+    // Install the optional SQL twice on this used database, then repeat the
+    // access races and the whole browser flow through it. A fresh server skips
+    // the minute that a running one waits before looking again.
+    await sql(liveSync + liveSync);
+    await stop(restarted.worker);
+    const upgraded = await start(api);
+    await verifyInFlight(upgraded.request, stats, roomId, A, B);
+    assert.ok(stats.polls > 0);
+    console.log("PASS optional live sync SQL on an existing hosted database");
+    await browserFlow(upgraded.site, stats);
   } finally {
     release();
     await Promise.all([...workers].map(stop));

@@ -49,6 +49,10 @@ The running app uses same-origin HTTP polling. The legacy WebSocket server, Supa
 
 A tab normally waits 450 ms after each response. The first waiting edit shortens the delay to 90 ms when idle. A remaining batch schedules another exchange after 20 ms. Local requests time out after 12 seconds. Hosted sync has a shared 30-second server deadline and a 60-second client deadline. Network failures retry after 1.6 seconds, and the browser's online event requests an immediate retry. These are scheduling intervals, not latency guarantees.
 
+## Changing what a document can contain
+
+An editor deletes content it does not recognize, and that deletion reaches everyone. Every sync therefore carries the [editor version](../lib/editor-version.ts), and the server refuses a tab whose version differs from its own before reading or saving anything. The tab asks for a reload and keeps its unsent edits. Raise the version in the same change that adds a node, mark or attribute to [the content extensions](../lib/editor-extensions.ts). A unit test fails if you forget. If the host can keep serving an older deployment to open tabs, turn that off before shipping a new version.
+
 ## API and permissions
 
 The client sends JSON objects with an `action` field to `POST /api/local`. Errors return an `error` string. The server uses salted scrypt password hashes and stores token digests. The session cookie lasts 30 days, is HttpOnly and SameSite=Lax, and uses Secure on HTTPS.
@@ -76,4 +80,4 @@ An invitation expires after 24 hours. Successful redemption consumes it even whe
 
 Deleting a room cascades to its history and related records. Device copies and backups remain. Local storage has no application-level encryption. Revocation prevents future authorized reads and writes but cannot erase previously received content.
 
-The request limit is 12,000,000 bytes and the encoded document limit is 8,000,000 bytes. SQLite serializes writes, including presence updates. Each poll decodes the snapshot. Large documents and many active tabs increase CPU use, lock contention and disk traffic. A [two-minute run with 16 clients](EDITOR_SYNC.md#sustained-writes) measured 35.12 writes per second. The maximum safe load is unknown. Treat editors as trusted collaborators. Shared fields receive structural checks without a complete schema or author verification for every comment.
+The request limit is 12,000,000 bytes and the encoded document limit is 8,000,000 bytes. SQLite serializes writes, including presence updates. Each poll decodes the snapshot. Large documents and many active tabs increase CPU use, lock contention and disk traffic. A [two-minute run with 16 clients](EDITOR_SYNC.md#sustained-writes) measured 35.12 writes per second. The maximum safe load is unknown. The server signs each new comment with the account that sent it, restores a saved comment that someone else edits or removes, and drops malformed ones. Only its author or the room owner can resolve a comment. Comments saved before authors were recorded can still be resolved by any editor. Other shared content receives structural checks without a complete schema, so treat editors as trusted collaborators.

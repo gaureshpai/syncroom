@@ -5,6 +5,7 @@ import { convertLegacy, legacyTitle } from "./legacy-content.mjs";
 import { inventory, plan, rollback } from "./legacy-migration.mjs";
 import {
   editor,
+  liveSync,
   owner,
   rpcQuery,
   sql,
@@ -251,6 +252,8 @@ async function rehearsal(append) {
       "503",
     );
   }
+  // The optional SQL may arrive after conversion. Rollback must still match.
+  await sql(liveSync);
   const stale =
     "select " +
     rpcQuery(owner, { action: "create", title: "Stale", state: target.state }) +

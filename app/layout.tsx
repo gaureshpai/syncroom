@@ -7,36 +7,35 @@ import "./globals.css";
 import "./editor.css";
 
 const metadataOrigin = configuredSiteUrl();
+const title = "Syncroom | Collaborative documents";
+const description =
+  "Write documents together in your browser. Invite people, comment and keep named versions. Free and open source.";
 
 export const metadata: Metadata = {
-  title: "Syncroom | Collaborative documents",
-  description:
-    "Learn collaborative editing with a free open source Yjs CRDT document room, Supabase Auth, and WebSockets.",
+  title,
+  description,
   applicationName: "Syncroom",
   authors: [{ name: "Gauresh Pai", url: "https://github.com/gaureshpai" }],
   creator: "Gauresh Pai",
   keywords: [
-    "Yjs",
-    "CRDT",
     "collaborative editor",
-    "Supabase",
-    "WebSocket",
+    "shared documents",
+    "word processor",
+    "Yjs",
     "open source",
   ],
   metadataBase: metadataOrigin ? new URL(metadataOrigin) : undefined,
   openGraph: {
-    title: "Syncroom | Collaborative documents",
-    description:
-      "A free open source learning room for Yjs and CRDT collaboration.",
+    title,
+    description,
     siteName: "Syncroom",
     type: "website",
     url: metadataOrigin,
   },
   twitter: {
-    card: "summary",
-    title: "Syncroom | Collaborative documents",
-    description:
-      "A free open source learning room for Yjs and CRDT collaboration.",
+    card: "summary_large_image",
+    title,
+    description,
   },
 };
 
