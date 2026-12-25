@@ -37,6 +37,7 @@
     "test:e2e": "playwright test",
     "test:smoke": "node scripts/smoke-test.mjs",
     "test:editor": "playwright test --config=playwright.editor.config.mjs",
+    "test:live": "node --import tsx --test --test-concurrency=2 tests/live/*.test.mjs",
     "test:hosted": "node scripts/test-supabase-db.mjs && node scripts/test-hosted.mjs",
     "test:browser": "node scripts/browser.mjs",
     "test:model": "quint run scripts/room.qnt --backend=typescript --invariant=safety --max-samples=1000 --max-steps=30 --verbosity=1 && quint run scripts/outbox.qnt --backend=typescript --invariant=safety --max-samples=1000 --max-steps=30 --verbosity=1 && quint run scripts/permissions.qnt --backend=typescript --invariant=safety --max-samples=1000 --max-steps=30 --verbosity=1 && quint run scripts/migration.qnt --backend=typescript --invariant=safety --max-samples=1000 --max-steps=30 --verbosity=1 && quint run scripts/invite_policy.qnt --backend=typescript --invariant=safety --max-samples=1000 --max-steps=30 --verbosity=1 && quint run scripts/ack_compare.qnt --backend=typescript --invariant=invariant --max-samples=1000 --max-steps=30 --verbosity=1 && quint test scripts/ack_compare.qnt --backend=typescript --match=lostResponseTest",

@@ -77,6 +77,7 @@ pnpm test
 pnpm test:model
 pnpm build
 pnpm test:editor
+pnpm test:live
 pnpm test:e2e
 pnpm test:browser
 pnpm test:restore

@@ -513,6 +513,9 @@ test("Vercel requires configured production, checks the canonical origin and rej
       });
     if (url.includes("/storage/v1/bucket/"))
       return Response.json({ public: false });
+    // PostgREST answers this way until live-sync-v2.sql is installed.
+    if (url.endsWith("/rpc/syncroom_v2_poll"))
+      return Response.json({ code: "PGRST202" }, { status: 404 });
     const { p_input: input } = JSON.parse(init.body);
     if (input.action === "cutover") return Response.json({ fenced: true });
     if (input.action === "health") return Response.json({ ok: true });

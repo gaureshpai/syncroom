@@ -9,6 +9,10 @@ const migration = readFileSync(
   new URL("../supabase/standalone-v2.sql", import.meta.url),
   "utf8",
 );
+const liveSync = readFileSync(
+  new URL("../supabase/live-sync-v2.sql", import.meta.url),
+  "utf8",
+);
 
 function docker(args, input = "") {
   return new Promise((resolve, reject) => {
@@ -60,13 +64,13 @@ create table public.rooms(id text primary key);
 insert into public.rooms values('legacy');
 `;
 
-function rpcQuery(actor, input) {
+function rpcQuery(actor, input, name = "syncroom_v2") {
   const args = JSON.stringify(input).replaceAll("'", "''");
   assert.ok([owner, editor, guest, other, null].includes(actor));
-  return `public.syncroom_v2(${actor === null ? "null" : "'" + actor + "'"},'${args}'::jsonb)`;
+  return `public.${name}(${actor === null ? "null" : "'" + actor + "'"},'${args}'::jsonb)`;
 }
 
-export { editor, guest, migration, other, owner, rpcQuery, sql };
+export { editor, guest, liveSync, migration, other, owner, rpcQuery, sql };
 export async function withDatabase(verify) {
   let started = false;
   try {

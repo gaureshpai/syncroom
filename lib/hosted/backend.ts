@@ -56,6 +56,12 @@ export function checkHostedOrigin(request: NextRequest) {
     throw new RequestError("Open Syncroom at " + site + " to sign in.", 403);
 }
 
+class ServiceError extends Error {
+  constructor(readonly status: number) {
+    super("Hosted service request failed.");
+  }
+}
+
 export async function service(path: string, init: RequestInit = {}) {
   const key = process.env.SYNCROOM_SUPABASE_SECRET_KEY;
   if (!deploymentReady() || !key || process.env.SYNCROOM_BACKEND !== "supabase")
@@ -73,7 +79,7 @@ export async function service(path: string, init: RequestInit = {}) {
       ...(init.signal ? [init.signal] : []),
     ]),
   });
-  if (!result.ok) throw Error();
+  if (!result.ok) throw new ServiceError(result.status);
   return result;
 }
 
@@ -87,8 +93,9 @@ export async function rpc(
   actor: string | null,
   input: Input,
   signal?: AbortSignal,
+  name = "syncroom_v2",
 ) {
-  const response = await service("/rest/v1/rpc/syncroom_v2", {
+  const response = await service("/rest/v1/rpc/" + name, {
     method: "POST",
     signal,
     headers: { "Content-Type": "application/json" },
@@ -99,27 +106,41 @@ export async function rpc(
   return data;
 }
 
+// live-sync-v2.sql is optional. Without it PostgREST answers 404, and reads go
+// through syncroom_v2 as before. Look again each minute, not on every poll.
+let pollMissingUntil = 0;
+async function readRoom(actor: string, input: Input, signal: AbortSignal) {
+  if (Date.now() >= pollMissingUntil) {
+    try {
+      return await rpc(actor, input, signal, "syncroom_v2_poll");
+    } catch (error) {
+      if (!(error instanceof ServiceError) || error.status !== 404) throw error;
+      pollMissingUntil = Date.now() + 60000;
+    }
+  }
+  return rpc(actor, { ...input, action: "sync" }, signal);
+}
+
 async function sync(actor: string, input: Input) {
   const { roomId, clientId, cursor, update } = input;
+  const known = Number.isSafeInteger(input.known) ? input.known : undefined;
   const signal = AbortSignal.timeout(30000);
   // A conflict invalidates both the merged snapshot and the outgoing delta.
   for (let attempt = 0; attempt < 8; attempt++) {
-    const { state, version, role, peers } = await rpc(
+    const { state, version, role, peers } = await readRoom(
       actor,
-      {
-        action: "sync",
-        roomId,
-        clientId,
-        cursor,
-        writing: update !== undefined,
-      },
+      { roomId, clientId, cursor, known, writing: update !== undefined },
       signal,
     );
+    // Nothing was saved since the version this tab already holds.
+    if (state === undefined && update === undefined && version === known)
+      return { role, peers, version };
     const bytes = Buffer.from(state, "base64");
     const { merged, delta } = mergeDocument(bytes, input);
     const reply = {
       role,
       peers,
+      version,
       update: Buffer.from(delta).toString("base64"),
     };
     if (isVercel()) {
@@ -156,6 +177,7 @@ async function sync(actor: string, input: Input) {
           !(committed.version === version && committed.duplicate === true)
         )
           throw Error();
+        reply.version = committed.version;
       } catch (error) {
         if (error instanceof RequestError && error.status === 409) continue;
         throw error;
