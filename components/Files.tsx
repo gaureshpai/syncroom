@@ -1,3 +1,4 @@
+import { LoadingScreen } from "./LoadingScreen";
 import { useState, useEffect } from "react";
 
 export function Files({
@@ -82,7 +83,7 @@ export function Files({
           />
         </label>
       )}
-      {busy && <p>Uploading…</p>}
+      {busy && <LoadingScreen size="inline" label="Uploading…" />}
       {error && <p role="alert">{error}</p>}
       {keys.map((key) => (
         <p key={key}>
@@ -91,7 +92,7 @@ export function Files({
           </a>
         </p>
       ))}
-      {loading && <p>Loading files…</p>}
+      {loading && <LoadingScreen size="inline" label="Loading files…" />}
       {!loading && next !== null && (
         <button type="button" onClick={() => setPage({ offset: next })}>
           {next === page.offset ? "Retry listing" : "Load more files"}

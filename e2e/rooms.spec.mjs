@@ -787,3 +787,120 @@ test("rich TXT round trip and collaborative find and replace", async ({
   await a.reload();
   await expect(a.locator(editor)).toHaveText(/Beta.*Beta/s);
 });
+
+test("loading motion follows pending session and document navigation", async ({
+  page,
+}) => {
+  const session = Promise.withResolvers();
+  await page.route("**/api/local", async (route) => {
+    if (route.request().postDataJSON()?.action === "session")
+      await session.promise;
+    await route.continue();
+  });
+  await page.goto(base);
+  const loading = page.getByText("Opening Syncroom…", { exact: true });
+  try {
+    await expect(loading).toBeVisible();
+    const motion = () =>
+      loading.evaluate(
+        (el) => el.parentElement.getAnimations({ subtree: true }).length,
+      );
+    await expect.poll(motion).toBeGreaterThan(0);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect.poll(motion).toBe(0);
+  } finally {
+    session.resolve();
+  }
+  await expect(button(page, "Sign in")).toBeVisible();
+  await expect(loading).toHaveCount(0);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await account(page, "motion");
+  const id = await create(page, "Loading check");
+  await page.goto(base);
+  const room = page.getByRole("link", { name: /Loading check/ });
+  await expect(room).toBeVisible();
+  // Locator queries wait for navigation to commit, so observe the outgoing page.
+  let shown = false;
+  await page.exposeFunction("recordLoader", () => {
+    shown = true;
+  });
+  await page.evaluate(() => {
+    const observer = new MutationObserver(() => {
+      for (const node of document.querySelectorAll('[role="status"]')) {
+        if (
+          node.textContent.includes("Opening Syncroom") &&
+          node.getBoundingClientRect().height >= innerHeight
+        ) {
+          observer.disconnect();
+          window.recordLoader();
+          break;
+        }
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+  });
+  const hold = Promise.withResolvers();
+  await page.route(
+    (url) => url.searchParams.get("room") === id,
+    async (route) => {
+      await hold.promise;
+      await route.continue();
+    },
+  );
+  try {
+    await room.click({ noWaitAfter: true });
+    await expect.poll(() => shown, { timeout: 3000 }).toBe(true);
+  } finally {
+    hold.resolve();
+  }
+  await expect(page.locator(editor)).toBeEditable();
+  await expect(loading).toHaveCount(0);
+});
+
+test("Compare draft stays inside the toolbar and stacks narrow panes", async ({
+  page,
+}) => {
+  await account(page, "comparewidth");
+  await create(page, "Long title ".repeat(10));
+  for (const width of [1440, 768, 390, 320]) {
+    await page.setViewportSize({ width, height: 820 });
+    const trigger = button(page, "Compare draft");
+    await expect(trigger).toBeVisible();
+    expect(
+      await trigger.evaluate((el) => {
+        const rect = el.getBoundingClientRect(),
+          next = el.parentElement
+            .querySelector(".room-download")
+            .getBoundingClientRect();
+        return (
+          el.scrollWidth <= el.clientWidth + 1 &&
+          el.scrollHeight <= el.clientHeight + 1 &&
+          rect.right <= next.left &&
+          rect.right <= innerWidth
+        );
+      }),
+    ).toBe(true);
+    await trigger.click();
+    const dialog = page.getByRole("dialog", { name: "Compare a local draft" });
+    await dialog.getByLabel("Local text export").setInputFiles({
+      name: "draft.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("fixture"),
+    });
+    await expect(
+      dialog.getByRole("textbox", { name: "Local draft", exact: true }),
+    ).toHaveValue("fixture");
+    expect(
+      await dialog.evaluate((el) => {
+        const [a, b] = Array.from(el.querySelectorAll("textarea"), (t) =>
+          t.getBoundingClientRect(),
+        );
+        return (
+          el.scrollWidth <= el.clientWidth + 1 &&
+          (innerWidth <= 640 ? b.top >= a.bottom : b.left >= a.right)
+        );
+      }),
+    ).toBe(true);
+    await button(page, "Close comparison").click();
+  }
+});

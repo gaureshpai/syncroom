@@ -1,4 +1,5 @@
 "use client";
+import { LoadingScreen } from "./LoadingScreen";
 import {
   Brand,
   FileIcon,
@@ -16,11 +17,12 @@ import { InvitationEmail } from "./InvitationEmail";
 import { DeviceReport } from "./DeviceReport";
 
 const VersionHistory = dynamic(() => import("./VersionHistory"), {
+  loading: () => <LoadingScreen size="inline" label="Loading versions…" />,
   ssr: false,
 });
 const Editor = dynamic(() => import("./Editor"), {
   ssr: false,
-  loading: () => <div className="sr-empty">Loading editor…</div>,
+  loading: () => <LoadingScreen size="panel" label="Loading editor…" />,
 });
 type User = { id: string; email: string; name: string; hosted?: boolean };
 type Summary = {
@@ -519,7 +521,9 @@ function Dashboard({
             </ul>
           </aside>
         )}
-        {filtered?.length ? (
+        {!rooms ? (
+          !error && <LoadingScreen size="panel" label="Loading documents…" />
+        ) : filtered?.length ? (
           <>
             <div className="sr-entry">
               <span>Name</span>
@@ -546,16 +550,8 @@ function Dashboard({
         ) : (
           <div className="sr-empty">
             <FileIcon />
-            <h2>
-              {!rooms
-                ? "Loading documents…"
-                : search
-                  ? "No matching documents"
-                  : "No documents yet"}
-            </h2>
-            {rooms && !search && (
-              <p>Create a document or join a room to get started.</p>
-            )}
+            <h2>{search ? "No matching documents" : "No documents yet"}</h2>
+            {!search && <p>Create a document or join a room to get started.</p>}
           </div>
         )}
       </section>
@@ -647,7 +643,13 @@ function RoomForm({
         )}
         {alert}
         <button className="sr-primary" disabled={busy}>
-          {joining ? "Join room" : "Create document"}
+          {busy
+            ? joining
+              ? "Joining room…"
+              : "Creating document…"
+            : joining
+              ? "Join room"
+              : "Create document"}
         </button>
       </form>
     </Modal>
@@ -943,7 +945,7 @@ function Workspace({ initial, user }: { initial: Room; user: User }) {
           onCursor={onCursor}
         />
       ) : (
-        !error && <div className="sr-empty">Opening document…</div>
+        !error && <LoadingScreen size="panel" label="Opening document…" />
       )}
       {modal && (
         <Modal title={modal} close={() => setModal(null)}>
@@ -1154,7 +1156,7 @@ export default function Syncroom({
       }),
     );
   }, []);
-  if (!state) return <div className="sr-empty">Opening Syncroom…</div>;
+  if (!state) return <LoadingScreen />;
   if (state.recovery) return <PasswordRecovery />;
   if (!state.user)
     return state.error ? (

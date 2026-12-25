@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { getSupabaseBrowserClient } from "../../lib/supabase";
-import { LoadingScreen } from "../auth/loading-screen";
+import { LoadingScreen } from "../../components/LoadingScreen";
 import { AuthScreen } from "../auth/auth-screen";
 import { RoomLobby } from "./room-lobby";
 import { Workspace } from "../workspace/workspace";
