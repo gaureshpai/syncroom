@@ -19,9 +19,15 @@ test("other production addresses lead to the same page on the real site", () => 
   assert.ok(new RegExp(`^${value}$`).test("app.example"));
   assert.ok(!new RegExp(`^${value}$`).test("app-example"));
   const match = getPathMatch(rule.source, { strict: true });
-  for (const path of ["/", "/privacy", "/a/b", "/apiary"])
+  for (const path of ["/privacy", "/a/b", "/apiary"])
     assert.ok(match(path), path);
-  for (const path of ["/api", "/api/local", "/api/auth/callback", "/_next/x"])
+  for (const path of [
+    "/",
+    "/api",
+    "/api/local",
+    "/api/auth/callback",
+    "/_next/x",
+  ])
     assert.equal(match(path), false, path);
 });
 

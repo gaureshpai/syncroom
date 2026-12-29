@@ -152,6 +152,9 @@ async function sync(actor: string, name: string, input: Input) {
       peers,
       version,
       live,
+      capacity:
+        (merged ?? bytes).byteLength /
+        (isVercel() ? vercelDocumentLimit : 8_000_000),
       update: Buffer.from(delta).toString("base64"),
     };
     if (isVercel()) {

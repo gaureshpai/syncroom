@@ -135,7 +135,12 @@ function synchronize(
     )
     .all(id, user, clientId)
     .map((row) => ({ ...row, cursor: JSON.parse(String(row.cursor)) }));
-  return { role, peers, update: Buffer.from(delta).toString("base64") };
+  return {
+    role,
+    peers,
+    capacity: (merged ?? state).byteLength / 8_000_000,
+    update: Buffer.from(delta).toString("base64"),
+  };
 }
 
 export function roomAction(

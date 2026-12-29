@@ -21,7 +21,8 @@ export function canonicalRedirects(env = process.env) {
   if (protocol !== "https:") return [];
   return [
     {
-      source: "/:path((?!api(?:/|$)|_next(?:/|$)).*)",
+      // The homepage checks origin-local drafts before leaving the alias.
+      source: "/:path((?!api(?:/|$)|_next(?:/|$)).+)",
       missing: [{ type: "host", value: hostname.replaceAll(".", "\\.") }],
       destination: origin + "/:path",
       // Temporary, so browsers forget it if the address changes again.

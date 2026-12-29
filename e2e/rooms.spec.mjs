@@ -648,6 +648,29 @@ test("offline report scopes records to the account and preserves the outbox", as
   await expect(page.locator(editor)).toHaveText("Offline copy");
 });
 
+test("an approaching size limit warns before editing stops", async ({
+  page,
+}) => {
+  await account(page, "sizewarning");
+  await create(page, "Capacity");
+  await page.route("**/api/local", async (route) => {
+    if (route.request().postDataJSON()?.action !== "sync")
+      return route.continue();
+    const response = await route.fetch();
+    return route.fulfill({
+      response,
+      json: { ...(await response.json()), capacity: 0.81 },
+    });
+  });
+  await expect(page.getByText(/Document near size limit/)).toBeVisible();
+  await expect(page.locator(editor)).toBeEditable();
+  await insert(page, "safe before the limit");
+  await saved(page);
+  await page.unroute("**/api/local");
+  await page.reload();
+  await expect(page.locator(editor)).toContainText("safe before the limit");
+});
+
 test("an oversized response preserves unsaved edits for recovery", async ({
   page,
 }) => {
@@ -808,6 +831,59 @@ test("rich TXT round trip and collaborative find and replace", async ({
   await saved(a);
   await a.reload();
   await expect(a.locator(editor)).toHaveText(/Beta.*Beta/s);
+});
+
+test("alternate host preserves drafts and only redirects automatically with an empty outbox", async ({
+  page,
+}) => {
+  const canonical = "https://canonical.example";
+  const child = fork(
+    new URL("../scripts/live-server.mjs", import.meta.url),
+    [],
+    {
+      windowsHide: true,
+      env: {
+        ...process.env,
+        VERCEL_ENV: "production",
+        TEST_CANONICAL_SITE: canonical,
+        SYNCROOM_SITE_MODE: "editor",
+        SYNCROOM_BACKEND: "supabase",
+        SYNCROOM_CUTOVER: "confirmed",
+        SUPABASE_URL: "http://127.0.0.1:54321",
+        NEXT_PUBLIC_SUPABASE_URL: "http://127.0.0.1:54321",
+        SUPABASE_PUBLISHABLE_KEY: "fixture",
+        SYNCROOM_SUPABASE_SECRET_KEY: "fixture",
+      },
+    },
+  );
+  try {
+    const [site] = await once(child, "message");
+    const key = "syncroom:supabase:outbox:fixture:room:tab:1";
+    await page.route(canonical + "/**", (r) =>
+      r.fulfill({ body: "Destination", contentType: "text/html" }),
+    );
+    await page.addInitScript(
+      ({ site, key }) => {
+        if (location.origin === site && !sessionStorage.getItem("visited")) {
+          sessionStorage.setItem("visited", "1");
+          localStorage.setItem(key, "private-edit");
+        }
+      },
+      { site, key },
+    );
+    await page.goto(site + "/?room=fixture");
+    await expect(
+      page.getByRole("link", { name: /Open Syncroom in/ }),
+    ).toHaveAttribute("href", canonical + "/?room=fixture");
+    expect(await page.evaluate((k) => localStorage.getItem(k), key)).toBe(
+      "private-edit",
+    );
+    await page.evaluate((k) => localStorage.removeItem(k), key);
+    await page.reload();
+    await expect(page).toHaveURL(canonical + "/?room=fixture");
+  } finally {
+    child.kill();
+  }
 });
 
 test("loading motion follows pending session and document navigation", async ({

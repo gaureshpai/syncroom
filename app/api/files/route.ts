@@ -126,6 +126,7 @@ async function files(request: NextRequest) {
     ).json();
     return Response.json(
       {
+        uploadLimit: isVercel() ? 4_000_000 : 5 * 1024 * 1024,
         nextOffset: items.length > pageSize ? offset + pageSize : null,
         keys: items
           .slice(0, pageSize)

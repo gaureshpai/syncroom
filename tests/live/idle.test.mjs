@@ -8,6 +8,7 @@ import {
   owner,
   start,
   Storage,
+  Y,
   until,
 } from "../../scripts/live-fixture.mjs";
 
@@ -18,6 +19,36 @@ before(async () => {
 after(() => app.stop());
 
 const reads = () => app.state.calls.filter((c) => /poll/.test(c.name));
+
+test("a saved delta with a missing parent stays local until the parent arrives", async () => {
+  const roomId = await app.share();
+  const a = app.tab(owner, roomId);
+  await a.saved();
+  const scratch = new Y.Doc();
+  Y.applyUpdate(scratch, Y.encodeStateAsUpdate(a.view.doc));
+  const deltas = [];
+  scratch.on("update", (u) => deltas.push(Buffer.from(u).toString("base64")));
+  const line = new Y.XmlElement("paragraph");
+  scratch.getXmlFragment("content").insert(0, [line]);
+  line.insert(0, [new Y.XmlText("dependent text")]);
+  const store = new Storage();
+  const prefix = `syncroom:supabase:outbox:${editor.id}:${roomId}:tab:`;
+  store.setItem(prefix + "1", deltas[1]);
+  const b = app.tab(editor, roomId, store);
+  await until(() => b.view.status === "Check local edits", "incomplete draft");
+  assert.match(b.view.error, /earlier changes/);
+  assert.equal(store.getItem(prefix + "1"), deltas[1]);
+  assert.equal(a.text().includes("dependent text"), false);
+  b.close();
+  store.setItem(prefix + "0", deltas[0]);
+  const reopened = app.tab(editor, roomId, store);
+  await reopened.saved();
+  await a.shows("dependent text");
+  assert.equal(Object.keys(store).length, 0);
+  assert.equal(a.text().split("dependent text").length, 2);
+  reopened.close();
+  a.close();
+});
 
 test("an idle tab polls without downloading the document again", async () => {
   const roomId = await app.share();
@@ -96,6 +127,25 @@ test("role changes and removal still take effect on the lighter poll", async () 
     403,
   );
   a.close();
+  b.close();
+});
+
+test("quota recovery persists missing prerequisites before a later edit", async () => {
+  const room = await app.share();
+  const a = app.tab(owner, room);
+  await a.saved();
+  a.offline = true;
+  Storage.full.add(a.storage);
+  a.type("missing prefix");
+  Storage.full.delete(a.storage);
+  a.type("after quota");
+  assert.ok(Object.keys(a.storage).length);
+  a.close();
+  const b = app.tab(owner, room, a.storage);
+  await b.shows("missing prefix");
+  await b.shows("after quota");
+  await b.saved();
+  assert.equal(Object.keys(a.storage).length, 0);
   b.close();
 });
 

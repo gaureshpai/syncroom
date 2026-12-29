@@ -4,6 +4,7 @@ on:
   push:
     branches: [master]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 permissions:
@@ -66,20 +67,26 @@ jobs:
       - name: Hosted sync with two tabs, with and without the optional SQL
         run: pnpm test:live
       - name: Prepare disposable PostgreSQL
+        if: github.event.pull_request.draft != true
         run: docker pull postgres:16
       - name: Rehearse backup and restore
         run: pnpm test:restore
       - name: Verify hosted collaboration
+        if: github.event.pull_request.draft != true
         run: pnpm test:hosted
       - name: Rehearse migration and rollback
+        if: github.event.pull_request.draft != true
         run: pnpm test:migration
       - name: Verify the hosted cutover through the root site
+        if: github.event.pull_request.draft != true
         run: pnpm test:cutover
       - name: Prepare locked Linux dependencies
+        if: github.event.pull_request.draft != true
         run: |
           tool=$(realpath "${{ steps.pnpm.outputs.dest }}/node_modules/pnpm")
           docker build --build-context "pnpm-tool=$tool" -f Dockerfile.dependencies -t syncroom-root-deps:node24 .
       - name: Exercise offline container build and restart
+        if: github.event.pull_request.draft != true
         run: pnpm test:docker
       - name: Preserve browser diagnostics
         if: always()

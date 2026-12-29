@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import * as Y from "yjs";
+import { checkpoint } from "./sqlite-checkpoint.mjs";
 
 const enc = (x) => Buffer.from(x).toString("base64");
 const bytes = (s) => Buffer.from(s, "base64");
@@ -207,7 +208,14 @@ async function restore() {
     });
     await sync(owner, enc(Y.encodeStateAsUpdate(owner.doc)));
   });
-  copy(original, backup);
+  const destination = join(root, "checkpoint");
+  const verified = await checkpoint(original, destination);
+  assert.ok(verified.rooms > 0 && verified.updates > 0);
+  await assert.rejects(checkpoint(original, destination), { code: "EEXIST" });
+  assert.equal(verified.compactedUpdates, 1);
+  assert.ok(verified.updates > verified.compactedUpdates);
+  verify(join(destination, "rehearsal.sqlite"));
+  copy(join(destination, "compact.sqlite"), backup);
   const checksum = hash(backup);
   await serve(original, async () => {
     const c = await account(0, "login");
