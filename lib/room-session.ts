@@ -67,6 +67,8 @@ export function openRoom({
   let joined = false;
   let askAt = 0;
   let failures = 0;
+  let quiet = 0;
+  let capacity = "";
   let heard = 0;
   let again = false;
   let startedAt = 0;
@@ -78,7 +80,7 @@ export function openRoom({
     busy = false,
     ready = false;
   const pending: Uint8Array[] = [];
-  let durable = true;
+  const memoryOnly = new Set<Uint8Array>();
   const recovered: string[] = [];
   let recoveryWarning = "";
   let viewerDraft = "";
@@ -95,7 +97,13 @@ export function openRoom({
   }
   // Acknowledgement removes exactly the slots included in this request.
   // A damaged slot must neither block later edits nor be silently discarded.
+  let incomplete = false;
   function recover() {
+    incomplete = false;
+    // Yjs accepts a delta whose parent or earlier clock is absent. Test the
+    // entire batch on a fork so enumeration order cannot hide a dependency.
+    const probe = new Y.Doc();
+    const batch: { id: string; update: Uint8Array }[] = [];
     recoveryWarning = "";
     try {
       const known = new Set(recovered);
@@ -105,9 +113,9 @@ export function openRoom({
           const saved = storage().getItem(id);
           if (saved === null) continue;
           const update = decode(saved);
-          Y.applyUpdate(doc, update, "wire");
-          pending.push(update);
-          recovered.push(id);
+          if (!batch.length) Y.applyUpdate(probe, Y.encodeStateAsUpdate(doc));
+          Y.applyUpdate(probe, update);
+          batch.push({ id, update });
         } catch {
           recoveryWarning =
             "Some local edits could not be recovered. Keep this browser profile and contact the operator.";
@@ -117,6 +125,18 @@ export function openRoom({
       recoveryWarning =
         "Unable to check local edits. Restore browser storage access and reload.";
     }
+    if (batch.length && (probe.store.pendingStructs || probe.store.pendingDs)) {
+      incomplete = true;
+      recoveryWarning =
+        "Local edits need earlier changes. Keep this profile, reconnect the original device, then reopen the document. No local records were cleared.";
+    } else {
+      for (const { id, update } of batch) {
+        Y.applyUpdate(doc, update, "wire");
+        pending.push(update);
+        recovered.push(id);
+      }
+    }
+    probe.destroy();
   }
   let controller: AbortController;
   const patch = (changes: Partial<RoomView>) => {
@@ -172,15 +192,23 @@ export function openRoom({
   function changed(update: Uint8Array, origin: unknown) {
     if (origin === "wire" || !active || !writable) return;
     pending.push(update);
+    memoryOnly.add(update);
     try {
-      const slot = key + clientId + ":" + sequence++;
-      storage().setItem(slot, encode(update));
-      recovered.push(slot);
+      // If quota recovers mid-session, persist the missing prefix together
+      // with the next delta. A later delta alone may be impossible to apply.
+      for (const bytes of memoryOnly) {
+        const slot = key + clientId + ":" + sequence++;
+        storage().setItem(slot, encode(bytes));
+        recovered.push(slot);
+        memoryOnly.delete(bytes);
+      }
     } catch {
-      durable = false;
+      // Retain the original bytes in memory until persisted or acknowledged.
     }
-    patch({ status: durable ? "Saving…" : "Keep tab open · storage full" });
-    if (!busy && pending.length === 1) schedule(90);
+    patch({
+      status: !memoryOnly.size ? "Saving…" : "Keep tab open · storage full",
+    });
+    if (!busy && pending.length === 1) schedule(hosted ? 180 : 90);
   }
   doc.on("update", changed);
   async function exchange() {
@@ -236,7 +264,7 @@ export function openRoom({
         if (res.status >= 500 || res.status === 429) throw Error();
         // A retry destroys this Y.Doc. Where storage failed, it is the
         // only surviving copy. Freeze it for export without sending again.
-        if (!durable && pending.length) {
+        if (memoryOnly.size) {
           writable = false;
           patch({
             role: "viewer",
@@ -264,19 +292,29 @@ export function openRoom({
       }
       const wasWritable = writable;
       writable = body.role !== "viewer";
+      const advanced = body.version !== known || (!hosted && full);
       if (body.update) Y.applyUpdate(doc, decode(body.update), "wire");
+      quiet = sent || advanced || again ? 0 : Math.min(8, quiet + 1);
+      if (typeof body.capacity === "number")
+        capacity =
+          body.capacity >= 0.8
+            ? "Document near size limit. Download a copy and continue in a new document before it fills."
+            : "";
       known = body.version;
       if (full) fullReadAt = Date.now() + fullReadEvery;
       if (body.live) follow(body.live);
       if (sent) {
-        pending.splice(0, count);
-        if (!pending.length) durable = true;
+        for (const update of pending.splice(0, count))
+          memoryOnly.delete(update);
         try {
           for (const id of recovered.splice(0, keys)) storage().removeItem(id);
-        } catch {}
+        } catch {
+          recoveryWarning =
+            "Edits saved, but this device could not clear its local queue. Keep the profile and recheck before switching devices.";
+        }
       }
       // This also covers a viewer regaining edit access without reloading.
-      if (writable && !wasWritable) {
+      if (writable && (!wasWritable || (incomplete && advanced))) {
         viewerDraft = "";
         recover();
       }
@@ -287,9 +325,9 @@ export function openRoom({
         doc,
         role: body.role,
         peers: body.peers ?? [],
-        error: recoveryWarning,
+        error: recoveryWarning || capacity,
         status: pending.length
-          ? durable
+          ? !memoryOnly.size
             ? "Saving…"
             : "Keep tab open · storage full"
           : recoveryWarning
@@ -305,7 +343,9 @@ export function openRoom({
             ? 450
             : joined
               ? 8000
-              : 1200;
+              : quiet >= 4
+                ? 3000
+                : 1200;
       heard = 0;
     } catch {
       // The channel may be dead too. Start a new one once the server answers.
@@ -317,7 +357,7 @@ export function openRoom({
           ? "Reconnecting…"
           : !pending.length
             ? "Offline"
-            : durable
+            : !memoryOnly.size
               ? "Offline · changes on this device"
               : "Offline · keep tab open",
       });
@@ -329,7 +369,7 @@ export function openRoom({
     }
   }
   function guard(event: BeforeUnloadEvent) {
-    if (!durable && pending.length) {
+    if (memoryOnly.size) {
       event.preventDefault();
       event.returnValue = true;
     }

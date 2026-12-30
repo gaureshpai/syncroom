@@ -83,8 +83,9 @@ begin
       and email_confirmed_at is not null and nullif(btrim(email),'') is not null) then
     return '{"error":"Sign in again.","status":401}';
   end if;
-  -- The same writer lock as syncroom_v2, so a role change is never half seen.
-  select * into doc from rooms where id=rid for update;
+  -- Polls can run together. SHARE still conflicts with membership changes
+  -- (FOR UPDATE on the room) and document writes. Commits recheck access.
+  select * into doc from rooms where id=rid for share;
   if not found then return denied; end if;
   select role into my_role from members where room_id=rid and user_id=p_actor;
   if my_role is null or my_role='removed' or (writing and my_role='viewer') then return denied; end if;

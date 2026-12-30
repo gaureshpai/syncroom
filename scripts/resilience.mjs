@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import * as Y from "yjs";
+import { checkpoint } from "./sqlite-checkpoint.mjs";
 
 const enc = (x) => Buffer.from(x).toString("base64");
 const bytes = (s) => Buffer.from(s, "base64");
@@ -188,11 +189,13 @@ function copy(from, to) {
 const hash = (file) =>
   createHash("sha256").update(readFileSync(file)).digest("hex");
 async function restore() {
+  let untouched;
   const backup = join(root, "backup.sqlite"),
     restored = join(root, "restored.sqlite");
   await serve(original, async () => {
     const owner = await account(0),
       viewer = await account(1);
+    untouched = (await owner.post("create", { title: "Untouched" })).room.id;
     roomId = (await owner.post("create", { title: "Original", password })).room
       .id;
     const { token } = await owner.post("invite", { roomId, role: "viewer" });
@@ -206,8 +209,65 @@ async function restore() {
       time: 1,
     });
     await sync(owner, enc(Y.encodeStateAsUpdate(owner.doc)));
+    owner.doc.getMap("comments").set("second", {
+      name: "Writer0",
+      body: "Another note",
+      quote: "Baseline",
+      time: 2,
+    });
+    await sync(owner, enc(Y.encodeStateAsUpdate(owner.doc)));
   });
-  copy(original, backup);
+  const destination = join(root, "checkpoint");
+  const verified = await checkpoint(original, destination);
+  assert.equal(verified.rooms, 2);
+  assert.ok(verified.updates > verified.compactedUpdates);
+  await assert.rejects(checkpoint(original, destination), { code: "EEXIST" });
+  assert.equal(verified.compactedUpdates, 2);
+  for (const file of [
+    original,
+    join(destination, "rehearsal.sqlite"),
+    join(destination, "compact.sqlite"),
+  ]) {
+    const db = new DatabaseSync(file, { readOnly: true });
+    try {
+      const row = db
+        .prepare("select state from rooms where id=?")
+        .get(untouched);
+      const history = db
+        .prepare("select payload from updates where roomId=?")
+        .all(untouched);
+      assert.deepEqual(
+        history.map((r) => r.payload),
+        file.endsWith("compact.sqlite") ? [row.state] : [],
+      );
+    } finally {
+      db.close();
+    }
+  }
+  // Only corrupt a disposable copy. Losing a real edit must still stop the drill.
+  const damaged = join(root, "damaged.sqlite");
+  copy(join(destination, "rehearsal.sqlite"), damaged);
+  const broken = new DatabaseSync(damaged);
+  try {
+    broken
+      .prepare(
+        "delete from updates where roomId=? and id=(select max(id) from updates where roomId=?)",
+      )
+      .run(roomId, roomId);
+    await assert.rejects(
+      checkpoint(damaged, join(root, "partial")),
+      /Incomplete history/,
+    );
+    broken.prepare("delete from updates where roomId=?").run(roomId);
+  } finally {
+    broken.close();
+  }
+  await assert.rejects(
+    checkpoint(damaged, join(root, "rejected")),
+    /Incomplete history/,
+  );
+  verify(join(destination, "rehearsal.sqlite"));
+  copy(join(destination, "compact.sqlite"), backup);
   const checksum = hash(backup);
   await serve(original, async () => {
     const c = await account(0, "login");
@@ -219,10 +279,18 @@ async function restore() {
   await serve(restored, async () => {
     const owner = await account(0, "login"),
       viewer = await account(1, "login");
+    assert.equal(
+      (await owner.post("room", { roomId: untouched })).room.title,
+      "Untouched",
+    );
     assert.equal((await owner.post("room", { roomId })).room.title, "Original");
     assert.equal((await sync(viewer)).role, "viewer");
     assert.equal(body(viewer).toString(), "<paragraph>Baseline</paragraph>");
     assert.equal(viewer.doc.getMap("comments").get("one").body, "Saved note");
+    assert.equal(
+      viewer.doc.getMap("comments").get("second").body,
+      "Another note",
+    );
     await sync(viewer, edit(viewer, "Denied"), 403);
     await sync(owner);
     await sync(owner, edit(owner, "AfterRestore"));

@@ -12,6 +12,7 @@ export function Files({
 }) {
   const path =
     "/api/files?" + new URLSearchParams({ roomId, expectedActorId: actorId });
+  const [limit, setLimit] = useState(4_000_000);
   const [keys, setKeys] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -29,6 +30,7 @@ export function Files({
         if (!response.ok) throw Error();
         const data = await response.json();
         if (active) {
+          if (data.uploadLimit === 5242880) setLimit(data.uploadLimit);
           setNext(data.nextOffset);
           setKeys((prev) => Array.from(new Set([...prev, ...data.keys])));
         }
@@ -50,7 +52,13 @@ export function Files({
     setBusy(true);
     setError("");
     try {
-      if (file.size > 5242880) throw Error("Maximum file size is 5 MiB.");
+      if (!file.size) throw Error("Choose a nonempty file.");
+      if (file.size > limit)
+        throw Error(
+          limit === 4_000_000
+            ? "Maximum file size is 4 MB."
+            : "Maximum file size is 5 MiB.",
+        );
       const response = await fetch(
         path + "&name=" + encodeURIComponent(file.name),
         { method: "POST", body: file },
@@ -71,7 +79,7 @@ export function Files({
       <h3>Room files</h3>
       {writable && (
         <label>
-          Upload a file (up to 5 MiB, 4 MB on Vercel)
+          Upload a file (up to {limit === 4_000_000 ? "4 MB" : "5 MiB"})
           <input
             type="file"
             disabled={busy}
