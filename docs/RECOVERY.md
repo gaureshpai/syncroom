@@ -18,7 +18,7 @@ node scripts/sqlite-checkpoint.mjs /private/source.sqlite /private/new-checkpoin
 
 The SQLite backup API takes a consistent snapshot including committed WAL data. The utility compresses it, decompresses it independently, compares hashes and checks integrity, foreign keys and Yjs replay. It also builds compact.sqlite with one exact baseline per room on a separate copy. Preserve snapshot.sqlite.gz and its printed SHA-256 separately. The archive includes private account and session data. Compression does not encrypt it.
 
-Never replace the original automatically. Start the compact copy on an isolated loopback process, verify rooms, versions, permissions and a new save, then stop the rehearsal. For actual recovery use a fresh validated copy. Retain the original history. Stop on any mismatch, missing history or writes after the checkpoint. A failed run can leave partial files. Use a different new directory for a retry.
+Never replace the original automatically. Start the compact copy on an isolated loopback process, verify rooms, versions, permissions and a new save, then stop the rehearsal. For actual recovery use a fresh validated copy. Retain the original history. An untouched room has no update log until its first edit. Verification accepts that case only when the entire Yjs state matches the initial empty paragraph. The compact copy adds a baseline without changing the source. Stop on any mismatch, missing edit history or writes after the checkpoint. A failed run can leave partial files. Use a different new directory for a retry.
 
 ## Hosted restore comparison
 

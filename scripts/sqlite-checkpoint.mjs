@@ -43,10 +43,22 @@ function check(file) {
         Y.applyUpdate(replay, payload);
         count++;
       }
+      // Creation stores only seed(). The first edit appends the baseline.
+      // Reconstruct it with the original Yjs client ID so even an edited
+      // document that looks blank has to pass the same binary replay check.
+      if (!count) {
+        const clocks = Y.decodeStateVector(Y.encodeStateVector(snapshot));
+        const [client] = clocks.keys();
+        if (clocks.size !== 1 || clocks.get(client) !== 1)
+          throw Error("Incomplete history");
+        replay.clientID = client;
+        replay
+          .getXmlFragment("content")
+          .insert(0, [new Y.XmlElement("paragraph")]);
+      }
       if (
         snapshot.store.pendingStructs ||
         snapshot.store.pendingDs ||
-        !count ||
         !Buffer.from(Y.encodeStateAsUpdate(replay)).equals(
           Y.encodeStateAsUpdate(snapshot),
         )
