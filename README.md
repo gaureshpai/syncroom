@@ -40,6 +40,6 @@ pnpm test         # Executable unit and PostgreSQL regression tests
 pnpm build        # Production build
 ```
 
-Run `pnpm test:e2e` for legacy browser coverage, `pnpm test:editor` for editor browser coverage and `pnpm test:editor-unit` for editor regressions. After building, use `pnpm test:hosted` and `pnpm test:cutover` with disposable PostgreSQL fixtures. See [operations](docs/OPERATIONS.md#run-the-checks) for prerequisites.
+Run `pnpm test:e2e` for legacy browser coverage, `pnpm test:editor` for editor browser coverage, including a 1,000-page upload, and `pnpm test:editor-unit` for editor regressions. After building, use `pnpm test:hosted` and `pnpm test:cutover` with disposable PostgreSQL fixtures. See [operations](docs/OPERATIONS.md#run-the-checks) for prerequisites.
 
 Run browser tests in a disposable checkout. The legacy test server rebuilds `.next` with fixture settings. Rebuild with the intended environment before serving users.

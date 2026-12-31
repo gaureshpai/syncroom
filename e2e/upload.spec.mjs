@@ -1,12 +1,6 @@
-import { fork } from "node:child_process";
-import { once } from "node:events";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { expect, test } from "playwright/test";
 import {
   docx,
-  longDocx,
   p,
   picture,
   png,
@@ -14,73 +8,24 @@ import {
   sampleDocx,
   zip,
 } from "../scripts/docx-fixture.mjs";
+import {
+  account,
+  base,
+  button,
+  editor,
+  invite,
+  pictures,
+  saved,
+  serve,
+} from "./uploads.mjs";
 
 const type =
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-const editor = '[aria-label="Document body"]';
-let base;
-let server;
-test.skip(
-  !!process.env.SYNCROOM_TEST_URL,
-  "The container run covers storage, not uploads.",
-);
-test.beforeAll(async () => {
-  server = fork(new URL("../scripts/test-server.mjs", import.meta.url), [], {
-    windowsHide: true,
-    env: {
-      ...process.env,
-      NEXT_TELEMETRY_DISABLED: "1",
-      SYNCROOM_DB: join(
-        mkdtempSync(join(tmpdir(), "syncroom-upload-")),
-        "test.sqlite",
-      ),
-    },
-  });
-  const [port] = await Promise.race([
-    once(server, "message"),
-    once(server, "exit").then(() => {
-      throw Error("Test server stopped during startup");
-    }),
-  ]);
-  base = "http://127.0.0.1:" + port;
-});
+serve();
 // Kept with the test results, so a reviewer can watch an upload.
 test.use({ video: "on" });
-const measured = [];
-test.afterAll(async () => {
-  for (const report of measured)
-    console.log("Long document " + JSON.stringify(report));
-  if (!server?.connected) return;
-  const stop = once(server, "exit");
-  server.send("stop");
-  await stop;
-});
-
-const button = (page, name) =>
-  page.getByRole("button", { name, exact: typeof name === "string" });
-const saved = (page, timeout = 15000) =>
-  expect(page.getByRole("status")).toContainText("Saved", { timeout });
-async function account(page, name) {
-  await page.goto(base);
-  await button(page, "Create account").click();
-  await page.locator("[name=name]").fill(name);
-  await page.locator("[name=email]").fill(name + "@example.org");
-  await page.locator("[name=password]").fill("test-only-password");
-  await button(page, "Create account").click();
-  await expect(button(page, /New document/)).toBeVisible();
-}
-async function invite(owner, guest, role) {
-  await button(owner, "Share").click();
-  await owner.getByLabel("Invitation access").selectOption(role);
-  await button(owner, "Create invite link").click();
-  const link = await owner.getByLabel("Invitation link").inputValue();
-  await button(owner, "Close").click();
-  await guest.goto(link);
-}
 const choose = (page, name, buffer, mimeType = type) =>
   page.getByLabel("Word document").setInputFiles({ name, mimeType, buffer });
-// The editor puts empty images of its own beside a picture.
-const pictures = editor + " img[data-file]";
 const drawn = (page) =>
   page
     .locator(pictures)
@@ -302,107 +247,4 @@ test("a picture over the storage limit is made smaller", async ({ page }) => {
   const image = page.locator(pictures);
   await expect(image).toHaveAttribute("width", "624");
   await expect.poll(() => drawn(page)).not.toEqual([false]);
-});
-
-test("a thousand pages open, scroll, edit and sync", async ({
-  browser,
-}, info) => {
-  test.setTimeout(240000);
-  const pages = Number(process.env.SYNCROOM_TEST_PAGES || 1000);
-  const file = longDocx(pages);
-  const path = info.outputPath("long.docx");
-  writeFileSync(path, file);
-  const report = { pages, fileMB: +(file.length / 1e6).toFixed(1) };
-  // Printed even when a later step fails.
-  measured.push(report);
-  const since = (start) => Math.round(performance.now() - start);
-  const [one, two] = await Promise.all([
-    browser.newContext(),
-    browser.newContext(),
-  ]);
-  const a = await one.newPage();
-  const b = await two.newPage();
-  await Promise.all([account(a, "Author"), account(b, "Second")]);
-  for (const page of [a, b])
-    page.on("response", async (response) => {
-      const sent = response.request();
-      if (!sent.url().endsWith("/api/local")) return;
-      const action = sent.postDataJSON()?.action;
-      const size = sent.postData()?.length ?? 0;
-      if (action === "create") report.createRequestBytes = size;
-      const reply = (await response.body().catch(() => "")).length;
-      if (action === "sync" && reply > 100_000)
-        report.openReplyBytes = Math.max(report.openReplyBytes ?? 0, reply);
-    });
-  const last = "The last line of a long document.";
-  const ready = async (page) => {
-    await expect(page.locator(editor)).toBeEditable({ timeout: 120000 });
-    await expect(page.locator(editor + " > p").last()).toContainText(last);
-    await saved(page, 60000);
-  };
-  let start = performance.now();
-  await a.getByLabel("Word document").setInputFiles(path);
-  await a.waitForURL(/room=/, { timeout: 180000 });
-  report.importMs = since(start);
-  await ready(a);
-  report.importToEditableMs = since(start);
-  start = performance.now();
-  await a.reload();
-  await ready(a);
-  report.reopenToEditableMs = since(start);
-  start = performance.now();
-  await invite(a, b, "editor");
-  await ready(b);
-  report.secondPersonOpensMs = since(start);
-  const count = (page, what) => page.locator(`${editor} ${what}`).count();
-  report.pictures = await count(b, "img[data-file]");
-  report.tables = await count(b, "table");
-  expect(report.pictures).toBe(Math.floor(pages / 4));
-  expect(report.tables).toBe(Math.floor(pages / 5));
-
-  // Type in the middle, where every later position moves.
-  const middle = (page) => page.locator(editor + " > p").nth(pages * 2);
-  async function typing(page, text) {
-    await middle(page).click();
-    await page.keyboard.press("End");
-    const began = performance.now();
-    for (const letter of text) await page.keyboard.press(letter);
-    return Math.round((performance.now() - began) / text.length);
-  }
-  report.msPerKey = await typing(a, "abcdefghijklmnopqrstuvwxyz");
-  start = performance.now();
-  await expect(middle(b)).toContainText("xyz", { timeout: 60000 });
-  report.editReachesSecondMs = since(start);
-  report.msPerKeyBothOpen = await typing(b, "ABCDEFGHIJKLMNOPQRSTUVWXYZ");
-  start = performance.now();
-  await expect(middle(a)).toContainText("XYZ", { timeout: 60000 });
-  report.replyReachesFirstMs = since(start);
-  await Promise.all([saved(a, 60000), saved(b, 60000)]);
-
-  const pictureNear = a
-    .locator(pictures)
-    .nth(Math.floor(report.pictures * 0.9));
-  start = performance.now();
-  await pictureNear.scrollIntoViewIfNeeded();
-  await expect
-    .poll(() => pictureNear.evaluate((i) => i.complete && i.naturalWidth), {
-      timeout: 30000,
-    })
-    .toBe(480);
-  report.jumpToFarPictureMs = since(start);
-  await a.screenshot({ path: info.outputPath("long.png") });
-  const session = await one.newCDPSession(a);
-  await session.send("Performance.enable");
-  const { metrics } = await session.send("Performance.getMetrics");
-  report.heapMB = Math.round(
-    metrics.find((m) => m.name === "JSHeapUsedSize").value / 1e6,
-  );
-  await a.reload();
-  await ready(a);
-  await expect(middle(a)).toContainText("XYZ");
-  // Generous for a shared runner, but a return to unusable should fail.
-  expect(report.msPerKey).toBeLessThan(500);
-  expect(report.openReplyBytes).toBeLessThan(4_400_000);
-  expect(report.createRequestBytes).toBeLessThan(4_400_000);
-  await Promise.all([one.close(), two.close()]);
 });
