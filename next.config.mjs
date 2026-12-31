@@ -34,6 +34,7 @@ export function canonicalRedirects(env = process.env) {
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  productionBrowserSourceMaps: true,
   // Keep a single Yjs constructor identity across both sets of server routes.
   serverExternalPackages: ["yjs"],
   redirects: () => canonicalRedirects(),
