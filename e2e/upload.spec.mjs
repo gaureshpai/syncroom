@@ -44,7 +44,12 @@ test.beforeAll(async () => {
   ]);
   base = "http://127.0.0.1:" + port;
 });
+// Kept with the test results, so a reviewer can watch an upload.
+test.use({ video: "on" });
+const measured = [];
 test.afterAll(async () => {
+  for (const report of measured)
+    console.log("Long document " + JSON.stringify(report));
   if (!server?.connected) return;
   const stop = once(server, "exit");
   server.send("stop");
@@ -74,9 +79,11 @@ async function invite(owner, guest, role) {
 }
 const choose = (page, name, buffer, mimeType = type) =>
   page.getByLabel("Word document").setInputFiles({ name, mimeType, buffer });
+// The editor puts empty images of its own beside a picture.
+const pictures = editor + " img[data-file]";
 const drawn = (page) =>
   page
-    .locator(editor + " img")
+    .locator(pictures)
     .evaluateAll((all) =>
       all.map((i) => i.complete && i.naturalWidth > 0 && i.naturalWidth),
     );
@@ -151,12 +158,19 @@ test("File, Upload opens a Word document with its pictures and tables for everyo
       "background-color",
       "rgb(217, 226, 243)",
     );
-    await expect(body.locator("img")).toHaveCount(2);
+    await expect(who.locator(pictures)).toHaveCount(2);
     await expect.poll(() => drawn(who)).toEqual([320, 320]);
-    await expect(body.locator("img").first()).toHaveAttribute(
+    await expect(who.locator(pictures).first()).toHaveAttribute(
       "alt",
       "A blue gradient",
     );
+    // Nothing sticks out of the page, and the picture keeps its size.
+    const [paper, grid, image] = await Promise.all(
+      [body, table, who.locator(pictures).first()].map((l) => l.boundingBox()),
+    );
+    expect(grid.width).toBeGreaterThan(500);
+    expect(grid.x + grid.width).toBeLessThanOrEqual(paper.x + paper.width);
+    expect([image.width, image.height]).toEqual([320, 200]);
   }
   await check(page);
   await saved(page);
@@ -285,7 +299,7 @@ test("a picture over the storage limit is made smaller", async ({ page }) => {
     "Photo.docx",
     docx(p(picture("photo", 900, 600)), { media: { photo: { data } } }),
   );
-  const image = page.locator(editor + " img");
+  const image = page.locator(pictures);
   await expect(image).toHaveAttribute("width", "624");
   await expect.poll(() => drawn(page)).not.toEqual([false]);
 });
@@ -299,6 +313,8 @@ test("a thousand pages open, scroll, edit and sync", async ({
   const path = info.outputPath("long.docx");
   writeFileSync(path, file);
   const report = { pages, fileMB: +(file.length / 1e6).toFixed(1) };
+  // Printed even when a later step fails.
+  measured.push(report);
   const since = (start) => Math.round(performance.now() - start);
   const [one, two] = await Promise.all([
     browser.newContext(),
@@ -339,7 +355,7 @@ test("a thousand pages open, scroll, edit and sync", async ({
   await ready(b);
   report.secondPersonOpensMs = since(start);
   const count = (page, what) => page.locator(`${editor} ${what}`).count();
-  report.pictures = await count(b, "img");
+  report.pictures = await count(b, "img[data-file]");
   report.tables = await count(b, "table");
   expect(report.pictures).toBe(Math.floor(pages / 4));
   expect(report.tables).toBe(Math.floor(pages / 5));
@@ -364,7 +380,7 @@ test("a thousand pages open, scroll, edit and sync", async ({
   await Promise.all([saved(a, 60000), saved(b, 60000)]);
 
   const pictureNear = a
-    .locator(editor + " img")
+    .locator(pictures)
     .nth(Math.floor(report.pictures * 0.9));
   start = performance.now();
   await pictureNear.scrollIntoViewIfNeeded();
@@ -384,7 +400,6 @@ test("a thousand pages open, scroll, edit and sync", async ({
   await a.reload();
   await ready(a);
   await expect(middle(a)).toContainText("XYZ");
-  console.log("Long document " + JSON.stringify(report));
   // Generous for a shared runner, but a return to unusable should fail.
   expect(report.msPerKey).toBeLessThan(500);
   expect(report.openReplyBytes).toBeLessThan(4_400_000);

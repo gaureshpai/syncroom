@@ -53,6 +53,16 @@ A tab normally waits 450 ms after each response. The first waiting edit shortens
 
 An editor deletes content it does not recognize, and that deletion reaches everyone. Every sync therefore carries the [editor version](../lib/editor-version.ts), and the server refuses a tab whose version differs from its own before reading or saving anything. The tab asks for a reload and keeps its unsent edits. Raise the version in the same change that adds a node, mark or attribute to [the content extensions](../lib/editor-extensions.ts). A unit test fails if you forget. If the host can keep serving an older deployment to open tabs, turn that off before shipping a new version.
 
+## Uploading a Word document
+
+The [reader](../lib/docx/convert.ts) runs in the browser, because a file with pictures is far larger than a hosted request may be. It unpacks one part at a time with a size limit, converts the main part to editor content and checks that against the editor's own schema. Links keep only web and mail addresses, and fonts and colors only plain names and values, since they end up in the page.
+
+The create action then takes the finished Yjs state as `state`. The server applies it to an empty document and refuses other shared roots, comments, incomplete updates and anything over the limit, so a text-only upload is saved whole or not at all. Pictures follow one by one through /api/files. If one fails, or the person cancels or leaves, the browser deletes the new room. A crash at that moment can leave a document with missing pictures.
+
+A picture node stores only a file name. The [name](../lib/pictures.ts) decides the type it is served with, so the bytes can never run as a page. Reading one requires current membership of the room. SQLite keeps pictures in its pictures table and hosted mode in the private bucket. Restoring a version copies them to the new room.
+
+Document bytes over 100,000 travel compressed inside the JSON, marked `packed`. The server limits what they may unpack to.
+
 ## API and permissions
 
 The client sends JSON objects with an `action` field to `POST /api/local`. Errors return an `error` string. The server uses salted scrypt password hashes and stores token digests. The session cookie lasts 30 days, is HttpOnly and SameSite=Lax, and uses Secure on HTTPS.
@@ -80,4 +90,4 @@ An invitation expires after 24 hours. Successful redemption consumes it even whe
 
 Deleting a room cascades to its history and related records. Device copies and backups remain. Local storage has no application-level encryption. Revocation prevents future authorized reads and writes but cannot erase previously received content.
 
-The request limit is 12,000,000 bytes and the encoded document limit is 8,000,000 bytes. SQLite serializes writes, including presence updates. Each poll decodes the snapshot. Large documents and many active tabs increase CPU use, lock contention and disk traffic. A [two-minute run with 16 clients](EDITOR_SYNC.md#sustained-writes) measured 35.12 writes per second. The maximum safe load is unknown. The server signs each new comment with the account that sent it, restores a saved comment that someone else edits or removes, and drops malformed ones. Only its author or the room owner can resolve a comment. Comments saved before authors were recorded can still be resolved by any editor. Other shared content receives structural checks without a complete schema, so treat editors as trusted collaborators.
+The request limit is 12,000,000 bytes and the encoded document limit is 8,000,000 bytes. SQLite serializes writes, including presence updates. A poll names the last update its tab holds and skips the snapshot when nothing is newer. Each save still decodes and rewrites it. Large documents and many active tabs increase CPU use, lock contention and disk traffic. A [two-minute run with 16 clients](EDITOR_SYNC.md#sustained-writes) measured 35.12 writes per second. The maximum safe load is unknown. The server signs each new comment with the account that sent it, restores a saved comment that someone else edits or removes, and drops malformed ones. Only its author or the room owner can resolve a comment. Comments saved before authors were recorded can still be resolved by any editor. Other shared content receives structural checks without a complete schema, so treat editors as trusted collaborators.
