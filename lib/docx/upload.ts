@@ -22,6 +22,10 @@ type Options = {
 };
 export type Uploaded = { roomId: string; changes: string[] };
 
+/** Something may be left in the person's documents, even after a cancel. */
+const unfinished = (message: string) =>
+  Object.assign(new DocxError(message), { unfinished: true });
+
 async function call<T>(action: string, data: object, init: RequestInit = {}) {
   const response = await fetch("/api/local", {
     method: "POST",
@@ -31,6 +35,8 @@ async function call<T>(action: string, data: object, init: RequestInit = {}) {
   });
   if (response.status === 413) throw new DocxError(tooLong);
   const result = await response.json().catch(() => ({}));
+  // Nothing says whether the server finished.
+  if (response.status >= 500 && !result.error) throw Error("No answer");
   if (!response.ok)
     throw new DocxError(result.error || "Could not save this document.");
   return result as T;
@@ -188,6 +194,11 @@ export async function uploadDocx(
     expectedActorId: actorId,
     title,
     ...(await pack("state", state)),
+  }).catch((error) => {
+    if (error instanceof DocxError) throw error;
+    throw unfinished(
+      `The connection was lost. If “${title}” is in your documents, delete it before trying again.`,
+    );
   });
   // From here stopping would leave a document without its pictures, or one the
   // person has cancelled.
@@ -221,10 +232,8 @@ export async function uploadDocx(
     try {
       await remove();
     } catch {
-      throw new DocxError(
-        "The upload stopped partway. Delete the document “" +
-          title +
-          "” before trying again.",
+      throw unfinished(
+        `The upload stopped partway. Delete the document “${title}” before trying again.`,
       );
     }
     throw error;

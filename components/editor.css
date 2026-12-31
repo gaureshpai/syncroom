@@ -195,18 +195,6 @@
 .room-page ol {
   list-style: decimal;
 }
-.room-page ol[type="a" s] {
-  list-style: lower-alpha;
-}
-.room-page ol[type="A" s] {
-  list-style: upper-alpha;
-}
-.room-page ol[type="i" s] {
-  list-style: lower-roman;
-}
-.room-page ol[type="I" s] {
-  list-style: upper-roman;
-}
 .room-page img {
   max-width: 100%;
   height: auto;

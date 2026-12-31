@@ -148,6 +148,7 @@ const Cursors = Extension.create({
 
 /** Put pictures inside the page, since the file has no access to the room. */
 async function embedPictures(body: HTMLElement) {
+  let missing = 0;
   const images = body.querySelectorAll<HTMLImageElement>("img[data-file]");
   for (const image of images) {
     try {
@@ -161,11 +162,13 @@ async function embedPictures(body: HTMLElement) {
         reader.readAsDataURL(data);
       });
     } catch {
+      missing++;
       image.removeAttribute("src");
     }
     image.removeAttribute("data-file");
     image.removeAttribute("data-room");
   }
+  return missing;
 }
 
 async function exportDocument(editor: Editor, title: string, format: string) {
@@ -173,7 +176,14 @@ async function exportDocument(editor: Editor, title: string, format: string) {
   if (format === "html") {
     const doc = document.implementation.createHTMLDocument(title);
     doc.body.innerHTML = editor.getHTML();
-    await embedPictures(doc.body);
+    const missing = await embedPictures(doc.body);
+    if (
+      missing &&
+      !window.confirm(
+        `${missing === 1 ? "One picture" : missing + " pictures"} could not be loaded. Download without ${missing === 1 ? "it" : "them"}?`,
+      )
+    )
+      return;
     content =
       '<!doctype html><meta charset="utf-8"><style>body{font:11pt/1.5 Arial;max-width:660px;margin:5em auto;padding:0 1em;overflow-wrap:anywhere}p{margin:0;min-height:1.5em}table{border-collapse:collapse;max-width:100%}td,th{border:1px solid #b7bdc6;padding:4px 7px;vertical-align:top;text-align:left}img{max-width:100%;height:auto}</style>' +
       doc.head.innerHTML +

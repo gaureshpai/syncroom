@@ -1,6 +1,12 @@
 import { all, attr, child } from "./xml";
 
-type Level = { format: string; start: number; text: string };
+type Level = {
+  format: string;
+  start: number;
+  text: string;
+  /** The number of outer levels that restart it. Without it, all of them. */
+  restart?: number;
+};
 type List = { counts: (number | undefined)[]; levels: Level[] };
 
 const roman: [number, string][] = [
@@ -54,6 +60,9 @@ export function readNumbering(source: Document | null) {
         format: attr(child(lvl, "numFmt"), "val") ?? "decimal",
         start: Number(attr(child(lvl, "start"), "val") ?? 1) || 0,
         text: attr(child(lvl, "lvlText"), "val") ?? "",
+        restart: child(lvl, "lvlRestart")
+          ? Number(attr(child(lvl, "lvlRestart"), "val")) || 0
+          : undefined,
       };
     abstract.set(attr(el, "abstractNumId") ?? "", { counts: [], levels });
   }
@@ -74,18 +83,24 @@ export function readNumbering(source: Document | null) {
     const level = instance?.list.levels[at];
     if (!instance || !level) return;
     const { counts, levels } = instance.list;
-    const restart = instance.used.has(at)
-      ? undefined
-      : instance.restart.get(at);
+    const restart =
+      instance.used.has(at) && counts[at] !== undefined
+        ? undefined
+        : instance.restart.get(at);
     instance.used.add(at);
     const value = restart ?? (counts[at] ?? level.start - 1) + 1;
     counts[at] = value;
-    counts.length = at + 1;
+    for (let i = at + 1; i < counts.length; i++)
+      if (at < (levels[i]?.restart ?? i)) counts[i] = undefined;
     if (level.format === "none") return;
     return {
       bullet: level.format === "bullet",
       format: level.format,
       value,
+      // Lists here show one number. "1.1" or "Article 1" has to be text.
+      simple: new RegExp(`^[^%\\p{L}\\d]*%${at + 1}[^%\\p{L}\\d]*$`, "u").test(
+        level.text,
+      ),
       label: level.text.replace(/%([1-9])/g, (_, digit) => {
         const i = Number(digit) - 1;
         const other = levels[i];

@@ -8,16 +8,22 @@ export function UploadDocx({
   file,
   actorId,
   open,
+  created,
+  leftover,
 }: {
   file: File;
   actorId: string;
   open: (roomId: string) => void;
+  /** The document exists, but the person has yet to open it. */
+  created: () => void;
+  /** Cancelling left something behind. This window has closed by then. */
+  leftover: (message: string) => void;
 }) {
   const [step, setStep] = useState("Reading the document…");
   const [error, setError] = useState("");
   const [done, setDone] = useState<{ roomId: string; changes: string[] }>();
-  const show = useRef(open);
-  show.current = open;
+  const tell = useRef({ open, created, leftover });
+  tell.current = { open, created, leftover };
   useEffect(() => {
     const cancel = new AbortController();
     // Strict mode mounts twice in development. Start only the lasting one.
@@ -32,10 +38,16 @@ export function UploadDocx({
           },
         });
         if (cancel.signal.aborted) return;
-        if (result.changes.length) setDone(result);
-        else show.current(result.roomId);
+        if (result.changes.length) {
+          setDone(result);
+          tell.current.created();
+        } else tell.current.open(result.roomId);
       } catch (e) {
-        if (cancel.signal.aborted) return;
+        if (cancel.signal.aborted) {
+          if (e instanceof Error && "unfinished" in e)
+            tell.current.leftover(e.message);
+          return;
+        }
         console.error("Word upload failed", e);
         const known = e instanceof Error && e.name === "DocxError";
         setError(

@@ -35,12 +35,12 @@ SQLite creates the tables on startup. Hosted installations require the updated s
 
 Choose **File → Upload Word document (.docx)** in any document, or **Upload .docx** on the documents page. The file becomes a new document that you own, named after the file. Share it like any other. The document you had open does not change.
 
-Your browser reads the file. Only its text and pictures are sent. Keep the tab open until the new document appears. Closing the window cancels the upload and removes the unfinished document.
+Your browser reads the file. Only its text and pictures are sent. Keep the tab open until the new document appears. Closing the window cancels the upload and removes the unfinished document. If the tab closed or the connection dropped partway, check the documents page and delete anything unfinished.
 
 | From Word | In Syncroom |
 | --- | --- |
 | Headings, bold, italic, underline, strikethrough, colors, fonts and sizes, alignment, left indents, space between paragraphs, web links | Kept. Highlights become yellow. Line spacing follows the editor. |
-| Bulleted and numbered lists | Kept with their levels and numbers. Heading numbers become text. |
+| Bulleted and numbered lists | Kept with their levels and numbers. Heading numbers, and numbers such as 1.1 or Article 1, become text. |
 | Tables | Kept with merged cells, column widths, header rows and cell colors. Borders use one style. With the cursor in a table, the **Table** menu adds and deletes rows and columns. |
 | Pictures | Kept in PNG, JPEG, GIF, WebP and BMP. Anything over 4 MB is made smaller. EMF, WMF, TIFF, charts, SmartArt and shapes are left out. |
 | Footnotes and endnotes | Moved to the end and numbered in the text. |

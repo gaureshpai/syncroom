@@ -1,7 +1,7 @@
 import type { JSONContent } from "@tiptap/core";
 import { readNumbering } from "./numbering";
 import { type Block, type Run, readStyles } from "./styles";
-import { all, attr, child } from "./xml";
+import { all, attr, child, on } from "./xml";
 import { type Archive, DocxError } from "./zip";
 
 /** What the editor shows when a mark is absent. See components/editor.css. */
@@ -35,6 +35,7 @@ const orderedTypes: Record<string, string> = {
   upperRoman: "I",
 };
 const link = /^(https?:\/\/|mailto:)/i;
+const wide = "A table in this document is too big to open here.";
 const pause = () => new Promise((resolve) => setTimeout(resolve));
 
 type Relation = { target: string; external: boolean };
@@ -440,7 +441,10 @@ export async function convertDocx(
     const content: JSONContent[] = [];
     const boxes: Element[] = [];
     // A list item cannot start with a heading, so keep the number as text.
-    const label = number && !number.bullet && level ? number.label + " " : "";
+    const written = number && !number.bullet && (level || !number.simple);
+    const label = written && number.label ? number.label + " " : "";
+    if (label && !level)
+      changes.add("Numbers such as 1.1 became part of the text.");
     if (lead + label)
       content.push({
         type: "text",
@@ -451,7 +455,7 @@ export async function convertDocx(
     if (fields.length && !fields[fields.length - 1].result) fields.pop();
     const align = block.align && block.align !== "left" ? block.align : null;
     const indent =
-      !level && !(number && !label) && block.indent && block.indent > 0
+      !level && (!number || written) && block.indent && block.indent > 0
         ? Math.min(400, Math.round(block.indent))
         : null;
     const node: JSONContent = {
@@ -470,7 +474,7 @@ export async function convertDocx(
         node,
         named.name,
         block,
-        number && !level
+        number && !level && !written
           ? {
               level: block.level ?? 0,
               key: block.numId + (number.bullet ? "b" : number.format),
@@ -519,7 +523,7 @@ export async function convertDocx(
     const grid: (Cell | undefined)[][] = rows.map(() => []);
     rows.forEach((row, r) => {
       const props = child(row, "trPr");
-      const header = !!child(props, "tblHeader");
+      const header = on(child(props, "tblHeader"));
       let at = Number(attr(child(props, "gridBefore"), "val")) || 0;
       const cells: Element[] = [];
       (function find(parent: Element) {
@@ -531,6 +535,8 @@ export async function convertDocx(
       })(row);
       for (const tc of cells) {
         const cell = child(tc, "tcPr");
+        // Word stops at 63 columns.
+        if (at > 1000) throw new DocxError(wide);
         const span = Math.min(
           200,
           Math.max(1, Number(attr(child(cell, "gridSpan"), "val")) || 1),
@@ -574,6 +580,7 @@ export async function convertDocx(
     });
     const columns = Math.max(0, ...grid.map((row) => row.length));
     if (!columns) return;
+    if (columns * rows.length > 500_000) throw new DocxError(wide);
     const total = widths.reduce((sum, w) => sum + w, 0);
     const scale = total > pageWidth ? pageWidth / total : 1;
     const sized =

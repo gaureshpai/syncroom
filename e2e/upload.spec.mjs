@@ -1,6 +1,7 @@
 import { expect, test } from "playwright/test";
 import {
   docx,
+  item,
   p,
   picture,
   png,
@@ -167,6 +168,62 @@ test("File, Upload opens a Word document with its pictures and tables for everyo
   await context.close();
 });
 
+test("numbered lists count and look as they do in Word", async ({ page }) => {
+  await account(page, "Counter");
+  const level = (at, format, text, more = "") =>
+    `<w:lvl w:ilvl="${at}"><w:start w:val="1"/><w:numFmt w:val="${format}"/>${more}<w:lvlText w:val="${text}"/></w:lvl>`;
+  const numbering = `<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+    <w:abstractNum w:abstractNumId="1">${level(0, "upperRoman", "%1.")}${level(1, "lowerLetter", "%2)", '<w:lvlRestart w:val="0"/>')}</w:abstractNum>
+    <w:abstractNum w:abstractNumId="2">${level(0, "decimal", "%1.")}${level(1, "decimal", "%1.%2")}</w:abstractNum>
+    <w:abstractNum w:abstractNumId="3">${level(0, "upperLetter", "(%1)")}${level(1, "lowerRoman", "%2.")}</w:abstractNum>
+    <w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>
+    <w:num w:numId="2"><w:abstractNumId w:val="2"/></w:num>
+    <w:num w:numId="3"><w:abstractNumId w:val="3"/><w:lvlOverride w:ilvl="1"><w:startOverride w:val="5"/></w:lvlOverride></w:num>
+    <w:num w:numId="4"><w:abstractNumId w:val="3"/></w:num></w:numbering>`;
+  const items = (numId, ...levels) =>
+    levels.map((at) => item(numId, at, "Item")).join("");
+  const body =
+    items(1, 0, 1, 0, 1) +
+    p(run("Between")) +
+    items(2, 0, 1, 1, 0) +
+    p(run("Between")) +
+    items(3, 0, 1, 0, 1) +
+    p(run("Between")) +
+    items(4, 0);
+  await page.getByLabel("Word document").setInputFiles({
+    name: "Numbers.docx",
+    mimeType: type,
+    buffer: docx(body, { extra: { "word/numbering.xml": numbering } }),
+  });
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("listitem")).toHaveText([
+    "Numbers such as 1.1 became part of the text.",
+  ]);
+  // The document is in the list even if the person closes the window.
+  await button(page, "Close").click();
+  await page.getByText("Numbers", { exact: true }).click();
+  await expect(page.locator(editor)).toBeEditable();
+  const lists = await page
+    .locator(editor + " ol")
+    .evaluateAll((all) =>
+      all.map((ol) => [ol.start, getComputedStyle(ol).listStyleType]),
+    );
+  expect(lists).toEqual([
+    [1, "upper-roman"],
+    [1, "lower-alpha"],
+    [2, "lower-alpha"],
+    [1, "decimal"],
+    [2, "decimal"],
+    [1, "upper-alpha"],
+    [5, "lower-roman"],
+    [5, "lower-roman"],
+    // A second list of the same definition carries on, as in Word.
+    [3, "upper-alpha"],
+  ]);
+  await expect(page.locator(editor)).toContainText("1.1 Item");
+  await expect(page.locator(editor)).toContainText("1.2 Item");
+});
+
 test("a file that cannot be opened says why and leaves no document", async ({
   page,
 }) => {
@@ -189,6 +246,13 @@ test("a file that cannot be opened says why and leaves no document", async ({
       "bomb.docx",
       docx("", { extra: { "word/document.xml": Buffer.alloc(210_000_000) } }),
       /too large/,
+    ],
+    [
+      "wide.docx",
+      docx(
+        `<w:tbl><w:tr><w:trPr><w:gridBefore w:val="10000000"/></w:trPr><w:tc>${p("")}</w:tc></w:tr></w:tbl>`,
+      ),
+      /table in this document is too big/,
     ],
     [
       "words.docx",
@@ -230,6 +294,18 @@ test("a file that cannot be opened says why and leaves no document", async ({
   await page.unrouteAll({ behavior: "ignoreErrors" });
   await page.reload();
   await expect(page.getByText("No documents yet")).toBeVisible();
+  // Nobody can tell whether a lost reply made the document, so say that.
+  await page.route("**/api/local", (route) =>
+    route.request().postDataJSON().action === "create"
+      ? route.abort()
+      : route.continue(),
+  );
+  await choose(page, "lost.docx", good);
+  await expect(dialog.getByRole("alert")).toContainText(
+    "If “lost” is in your documents, delete it",
+  );
+  await button(page, "Close").click();
+  await page.unroute("**/api/local");
   // The same page still takes a good file.
   await choose(page, "One line.docx", docx(p(run("Hello"))));
   await expect(page.locator(editor)).toHaveText("Hello");

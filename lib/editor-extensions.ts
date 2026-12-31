@@ -69,6 +69,13 @@ const Picture = Node.create<{ roomId: string }>({
   },
 });
 
+const markers = new Map([
+  ["a", "lower-alpha"],
+  ["A", "upper-alpha"],
+  ["i", "lower-roman"],
+  ["I", "upper-roman"],
+]);
+
 /** Space below and left indent in points, as an uploaded document sets them. */
 const Spacing = Extension.create({
   name: "spacing",
@@ -93,6 +100,20 @@ const Spacing = Extension.create({
             ...points("marginLeft", 400),
             renderHTML: ({ indent }) =>
               within(indent, 400) ? { style: `margin-left:${indent}pt` } : {},
+          },
+        },
+      },
+      {
+        // The list keeps its own type. CSS cannot tell "a" from "A" in every
+        // browser, so name the marker too.
+        types: ["orderedList"],
+        attributes: {
+          type: {
+            default: null,
+            renderHTML: ({ type }) =>
+              markers.has(type)
+                ? { style: `list-style-type:${markers.get(type)}` }
+                : {},
           },
         },
       },

@@ -10,7 +10,13 @@ import {
 } from "./auth-frame";
 
 import dynamic from "next/dynamic";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { useRoom } from "../lib/use-room";
 import { Files } from "./Files";
 import { InvitationEmail } from "./InvitationEmail";
@@ -430,9 +436,10 @@ function urlFor(id: string) {
 }
 
 /** Choose a Word file and open it as a new document. */
-function useUpload(user: User) {
+function useUpload(user: User, created = () => {}) {
   const input = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File>();
+  const [leftover, setLeftover] = useState("");
   return {
     choose: () => input.current?.click(),
     element: (
@@ -455,7 +462,16 @@ function useUpload(user: User) {
               file={file}
               actorId={user.id}
               open={(id) => location.assign(urlFor(id))}
+              created={created}
+              leftover={setLeftover}
             />
+          </Modal>
+        )}
+        {!file && leftover && (
+          <Modal title="Upload Word document" close={() => setLeftover("")}>
+            <p role="alert" className="sr-error">
+              {leftover}
+            </p>
           </Modal>
         )}
       </>
@@ -475,7 +491,12 @@ function Dashboard({
   const [modal, setModal] = useState<"create" | "join" | null>(null);
   const [error, setError] = useState(initialError);
   const [queued, setQueued] = useState<string[]>([]);
-  const upload = useUpload(user);
+  const load = useCallback(() => {
+    request<{ rooms: Summary[] }>("list", { expectedActorId: user.id })
+      .then((res) => setRooms(res.rooms))
+      .catch((e) => setError(e.message));
+  }, [user.id]);
+  const upload = useUpload(user, load);
   useEffect(() => {
     const prefix =
       (user.hosted ? "syncroom:supabase:outbox:" : "syncroom:outbox:") +
@@ -500,11 +521,7 @@ function Dashboard({
     window.addEventListener("storage", refresh);
     return () => window.removeEventListener("storage", refresh);
   }, [user.id, user.hosted]);
-  useEffect(() => {
-    request<{ rooms: Summary[] }>("list", { expectedActorId: user.id })
-      .then((res) => setRooms(res.rooms))
-      .catch((e) => setError(e.message));
-  }, [user.id]);
+  useEffect(load, [load]);
   const filtered = rooms?.filter((room) =>
     room.title.toLowerCase().includes(search.toLowerCase().trim()),
   );
