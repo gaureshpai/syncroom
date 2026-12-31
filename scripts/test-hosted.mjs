@@ -438,6 +438,7 @@ async function verifyFiles(first, second, stats, roomId) {
   assert.equal(firstPage.nextOffset, 100);
   const older = { roomId, offset: firstPage.nextOffset };
   assert.deepEqual(await (await second.files(other, older)).json(), {
+    uploadLimit: 5 * 1024 * 1024,
     keys: [fileKey],
     nextOffset: null,
   });
