@@ -37,7 +37,10 @@ function write(n: number, format: string) {
   return format === "decimalZero" && n < 10 ? "0" + n : String(n);
 }
 
-/** Word stores list membership, not the numbers. Count them as it would. */
+/**
+ * Word stores list membership, not the numbers. Count them as it would: lists
+ * with the same definition share one count, unless one says where to restart.
+ */
 export function readNumbering(source: Document | null) {
   const abstract = new Map<string, List>();
   const instances = new Map<

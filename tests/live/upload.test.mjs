@@ -96,6 +96,8 @@ test("hosted pictures stay with the members of their document and its restored c
   const version = { roomId: room.id, versionId };
   await app.act(owner, "saveVersion", { ...version, name: "One" });
   const restore = { ...version, requestId: randomUUID() };
+  app.state.busyCopies = 1;
+  await app.act(owner, "restoreVersion", restore, 503);
   const { roomId } = await app.act(owner, "restoreVersion", restore);
   await app.act(owner, "restoreVersion", restore);
   assert.equal(await (await file(owner, roomId, key)).text(), "picture");

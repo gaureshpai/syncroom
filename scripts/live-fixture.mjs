@@ -124,7 +124,14 @@ function gateway(db, secret) {
   const sockets = new Set();
   const joins = [];
   const objects = new Map();
-  const state = { calls, joins, sockets, objects, denySockets: false };
+  const state = {
+    calls,
+    joins,
+    sockets,
+    objects,
+    denySockets: false,
+    busyCopies: 0,
+  };
   // Realtime decides at join time by reading messages as the token's role.
   async function mayListen(topic, data) {
     return db.transaction(async (tx) => {
@@ -194,6 +201,8 @@ function gateway(db, secret) {
       }
       if (pathname === "/storage/v1/bucket/syncroom-v2-files")
         return reply(200, { public: false });
+      if (pathname === "/storage/v1/object/copy" && state.busyCopies-- > 0)
+        return reply(429, {});
       if (pathname.startsWith("/storage/v1/object/"))
         return storage(req, res, pathname, Buffer.concat(chunks), objects);
       const [, name] = pathname.match(/^\/rest\/v1\/rpc\/(\w+)$/) ?? [];

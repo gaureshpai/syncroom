@@ -43,8 +43,14 @@ export async function copyPictures(
             }),
           });
         } catch (error) {
-          // Already copied, or gone from the original too.
-          if (!(error instanceof ServiceError && error.status < 500))
+          // Storage answers 400, 404 or 409 when the copy exists already or the
+          // original is gone. Anything else can be tried again.
+          if (
+            !(
+              error instanceof ServiceError &&
+              [400, 404, 409].includes(error.status)
+            )
+          )
             throw error;
         }
       }
