@@ -1,14 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { expect, test } from "playwright/test";
 import { longDocx } from "../scripts/docx-fixture.mjs";
-import {
-  account,
-  editor,
-  invite,
-  pictures,
-  saved,
-  serve,
-} from "./uploads.mjs";
+import { account, editor, invite, pictures, saved, serve } from "./uploads.mjs";
 
 serve();
 // A trace copies the whole page at every step, which would be most of the time
