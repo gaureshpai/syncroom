@@ -9,8 +9,9 @@ before(async () => {
 after(() => app.stop());
 
 for (const [age, version] of [
-  ["older", 0],
-  ["newer", 2],
+  ["older", 1],
+  ["unversioned", undefined],
+  ["newer", 3],
 ])
   test(`a tab from ${age} code can neither read nor write`, async () => {
     const roomId = await app.share();
@@ -40,15 +41,3 @@ for (const [age, version] of [
     a.close();
     reloaded.close();
   });
-
-test("a tab opened before versions existed keeps working for now", async () => {
-  const roomId = await app.share();
-  const a = app.tab(owner, roomId);
-  const b = app.tab(editor, roomId);
-  b.rewrite = ({ editorVersion: _, known: __, topic: ___, ...body }) => body;
-  await Promise.all([a.saved(), b.saved()]);
-  b.type("from the previous build");
-  await a.shows("from the previous build");
-  a.close();
-  b.close();
-});

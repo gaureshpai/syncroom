@@ -11,9 +11,12 @@ import {
   isVercel,
   privateBucket,
   rpc,
+  ServiceError,
   service,
 } from "../../../lib/hosted/backend";
+import { pictureKey, pictureType } from "../../../lib/pictures";
 import { RequestError } from "../../../lib/server/auth";
+import { readPicture, savePicture } from "../../../lib/server/pictures";
 
 const valid = /^[a-f0-9-]{36}-[a-zA-Z0-9_.-]{1,100}$/;
 export const runtime = "nodejs";
@@ -43,9 +46,48 @@ async function upload(request: NextRequest) {
   return new Uint8Array(Buffer.concat(chunks));
 }
 
+/** Send a picture so that a browser can only draw it, never run it. */
+function picture(key: string, data: BodyInit | null) {
+  return new Response(data, {
+    headers: {
+      "Content-Disposition": "inline",
+      "Content-Type": pictureType(key) ?? "application/octet-stream",
+      // A key is never reused. Expire soon, because access can be withdrawn.
+      "Cache-Control": "private, max-age=3600",
+      Vary: "Cookie",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+}
+
+/** SQLite keeps no attachments, only the pictures inside documents. */
+async function localPicture(request: NextRequest) {
+  try {
+    const query = request.nextUrl.searchParams;
+    const roomId = query.get("roomId") ?? "";
+    const key = query.get("picture");
+    if (key === null) return unavailable();
+    if (!pictureKey.test(key)) throw new RequestError("Invalid file.");
+    const token = request.cookies.get("syncroom-session")?.value ?? "";
+    if (request.method === "GET")
+      return picture(key, new Blob([readPicture(token, roomId, key)]));
+    if (
+      request.headers.get("origin") !==
+      request.nextUrl.protocol + "//" + request.headers.get("host")
+    )
+      throw new RequestError("Cross-origin request denied.", 403);
+    const data = await upload(request);
+    savePicture(token, roomId, key, data, query.get("expectedActorId"));
+    return Response.json({ key });
+  } catch (error) {
+    return failure(error);
+  }
+}
+
 async function files(request: NextRequest) {
-  if (siteMode() !== "editor" || process.env.SYNCROOM_BACKEND !== "supabase")
-    return unavailable();
+  if (siteMode() !== "editor") return unavailable();
+  if (process.env.SYNCROOM_BACKEND === "sqlite") return localPicture(request);
+  if (process.env.SYNCROOM_BACKEND !== "supabase") return unavailable();
   if (!deploymentReady()) return new Response(null, { status: 503 });
 
   try {
@@ -78,21 +120,35 @@ async function files(request: NextRequest) {
       throw new RequestError("Access denied.", 403);
     const root = "/storage/v1/object/";
     const path = bucket + "/" + roomId + "/";
+    const shown = query.get("picture");
+    if (shown !== null && !pictureKey.test(shown))
+      throw new RequestError("Invalid file.");
     if (body) {
       if (room.role === "viewer") throw new RequestError("View only.", 403);
       const name = (query.get("name") || "file")
         .replace(/[^a-zA-Z0-9_.-]/g, "_")
         .slice(0, 100);
-      const key = randomUUID() + "-" + name;
-      await service(root + path + key, {
-        method: "POST",
-        body,
-        headers: {
-          "Content-Type": "application/octet-stream",
-          "x-upsert": "false",
-        },
-      });
+      const key = shown ?? randomUUID() + "-" + name;
+      try {
+        await service(root + path + key, {
+          method: "POST",
+          body,
+          headers: {
+            "Content-Type": "application/octet-stream",
+            "x-upsert": "false",
+          },
+        });
+      } catch (error) {
+        // The reply to an earlier attempt was lost. Keep what it stored.
+        if (!shown || !(error instanceof ServiceError) || error.status >= 500)
+          throw error;
+        await service(root + "info/" + path + key);
+      }
       return Response.json({ key });
+    }
+    if (shown !== null) {
+      const data = await service(root + "authenticated/" + path + shown);
+      return picture(shown, data.body);
     }
     const key = query.get("key");
     if (key !== null) {
@@ -131,7 +187,8 @@ async function files(request: NextRequest) {
         keys: items
           .slice(0, pageSize)
           .map((item: { name: string }) => item.name)
-          .filter((name: string) => valid.test(name)),
+          // Pictures in the text are not attachments.
+          .filter((name: string) => valid.test(name) && !pictureKey.test(name)),
       },
       { headers: { "Cache-Control": "private, no-store" } },
     );

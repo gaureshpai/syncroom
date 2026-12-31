@@ -3,6 +3,7 @@
 import { LoadingScreen } from "./LoadingScreen";
 import { useEffect, useState } from "react";
 import * as Y from "yjs";
+import { unpack } from "../lib/packed";
 
 type Version = {
   id: string;
@@ -24,13 +25,10 @@ function operationId() {
   ).join("");
 }
 
-function previewText(state: string) {
+function previewText(state: Uint8Array) {
   const doc = new Y.Doc();
   try {
-    Y.applyUpdate(
-      doc,
-      Uint8Array.from(atob(state), (c) => c.charCodeAt(0)),
-    );
+    Y.applyUpdate(doc, state);
     function text(node: Y.XmlElement | Y.XmlText | Y.XmlHook): string {
       if (node instanceof Y.XmlText)
         return node
@@ -210,13 +208,13 @@ export default function VersionHistory({
               void run(async () => {
                 setCopy("");
                 setPreview(undefined);
-                const result = await request<{ state: string }>(
-                  "previewVersion",
-                  { ...scope, versionId: version.id },
-                );
+                const result = await request<{
+                  state: string;
+                  packed?: true;
+                }>("previewVersion", { ...scope, versionId: version.id });
                 setPreview({
                   version,
-                  text: previewText(result.state),
+                  text: previewText(await unpack(result.state, result.packed)),
                   requestId: operationId(),
                 });
               })

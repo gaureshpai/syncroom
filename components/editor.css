@@ -195,6 +195,61 @@
 .room-page ol {
   list-style: decimal;
 }
+.room-page ol[type="a" s] {
+  list-style: lower-alpha;
+}
+.room-page ol[type="A" s] {
+  list-style: upper-alpha;
+}
+.room-page ol[type="i" s] {
+  list-style: lower-roman;
+}
+.room-page ol[type="I" s] {
+  list-style: upper-roman;
+}
+.room-page img {
+  max-width: 100%;
+  height: auto;
+  vertical-align: bottom;
+}
+.room-page img.ProseMirror-selectednode {
+  outline: 2px solid #0b57d0;
+}
+.room-page .tableWrapper {
+  margin: 0.4em 0;
+  overflow-x: auto;
+}
+.room-page table {
+  border-collapse: collapse;
+  table-layout: fixed;
+  max-width: 100%;
+  width: 100%;
+}
+.room-page :is(td, th) {
+  position: relative;
+  border: 1px solid #b7bdc6;
+  padding: 4px 7px;
+  vertical-align: top;
+  text-align: left;
+}
+.room-page th {
+  background: #f1f4f9;
+}
+.room-page .selectedCell::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: #0b57d022;
+}
+/* Skip drawing what is far from the screen in a long document. Containment
+   would cut off a collaborator's name above the first line, so leave those. */
+@media screen {
+  .room-long .tiptap > :not(:has(.room-caret)) {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 1.6em;
+  }
+}
 .room-page a {
   color: #0b57d0;
   text-decoration: underline;

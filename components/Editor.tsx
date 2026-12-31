@@ -39,17 +39,19 @@ import * as Y from "yjs";
 import "./editor.css";
 import { FindBar, FindHighlight } from "./FindBar";
 import { CompareDraft } from "./CompareDraft";
-import { contentExtensions } from "../lib/editor-extensions";
+import { contentFor } from "../lib/editor-extensions";
 
 type Peer = { clientId?: string; id: string; name: string; cursor?: unknown };
 type Props = {
   doc: Y.Doc;
+  roomId: string;
   user: { id: string; name: string; email: string };
   title: string;
   readOnly: boolean;
   owner?: boolean;
   peers: Peer[];
   onHistory?: () => void;
+  onUpload: () => void;
   onCursor: (
     cursor: { anchor: Y.RelativePosition; head: Y.RelativePosition } | null,
   ) => void;
@@ -144,13 +146,36 @@ const Cursors = Extension.create({
   },
 });
 
-function exportDocument(editor: Editor, title: string, format: string) {
+/** Put pictures inside the page, since the file has no access to the room. */
+async function embedPictures(body: HTMLElement) {
+  const images = body.querySelectorAll<HTMLImageElement>("img[data-file]");
+  for (const image of images) {
+    try {
+      const response = await fetch(image.getAttribute("src") ?? "");
+      if (!response.ok) throw Error();
+      const data = await response.blob();
+      image.src = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = reject;
+        reader.readAsDataURL(data);
+      });
+    } catch {
+      image.removeAttribute("src");
+    }
+    image.removeAttribute("data-file");
+    image.removeAttribute("data-room");
+  }
+}
+
+async function exportDocument(editor: Editor, title: string, format: string) {
   let content = editor.getText({ blockSeparator: "\n" });
   if (format === "html") {
     const doc = document.implementation.createHTMLDocument(title);
     doc.body.innerHTML = editor.getHTML();
+    await embedPictures(doc.body);
     content =
-      '<!doctype html><meta charset="utf-8"><style>body{font:11pt/1.5 Arial;max-width:660px;margin:5em auto;padding:0 1em;overflow-wrap:anywhere}p{margin:0;min-height:1.5em}</style>' +
+      '<!doctype html><meta charset="utf-8"><style>body{font:11pt/1.5 Arial;max-width:660px;margin:5em auto;padding:0 1em;overflow-wrap:anywhere}p{margin:0;min-height:1.5em}table{border-collapse:collapse;max-width:100%}td,th{border:1px solid #b7bdc6;padding:4px 7px;vertical-align:top;text-align:left}img{max-width:100%;height:auto}</style>' +
       doc.head.innerHTML +
       doc.body.outerHTML;
   }
@@ -165,6 +190,19 @@ function exportDocument(editor: Editor, title: string, format: string) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+const fonts = [
+  "Arial",
+  "Calibri",
+  "Cambria",
+  "Courier New",
+  "Georgia",
+  "Times New Roman",
+  "Verdana",
+];
+const fontSizes = [
+  8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 26, 28, 32, 36, 48, 60, 72,
+];
 
 type Command = [string, () => void];
 function CommandList({
@@ -254,6 +292,36 @@ function Action({
     >
       <Icon size={17} strokeWidth={2} />
     </button>
+  );
+}
+
+/** Counting reads the whole document, so wait for a pause in a long one. */
+function Counts({ editor }: { editor: Editor }) {
+  const body = editor.state.doc;
+  const count = () => {
+    const text = editor.getText();
+    return { words: text.match(/\S+/g)?.length ?? 0, characters: text.length };
+  };
+  const [{ words, characters }, set] = useState(count);
+  const latest = useRef(count);
+  latest.current = count;
+  const counted = useRef(body);
+  useEffect(() => {
+    if (counted.current === body) return;
+    const timer = setTimeout(
+      () => {
+        counted.current = body;
+        if (!editor.isDestroyed) set(latest.current());
+      },
+      body.content.size > 100_000 ? 1000 : 0,
+    );
+    return () => clearTimeout(timer);
+  }, [editor, body]);
+  return (
+    <div className="room-stats">
+      {words} {words === 1 ? "word" : "words"} · {characters}{" "}
+      {characters === 1 ? "character" : "characters"}
+    </div>
   );
 }
 
@@ -357,12 +425,14 @@ function Comments({
 }
 export default function RoomEditor({
   doc,
+  roomId,
   user,
   title,
   readOnly,
   owner,
   peers,
   onHistory,
+  onUpload,
   onCursor,
 }: Props) {
   const [comments, setComments] = useState(false);
@@ -385,13 +455,13 @@ export default function RoomEditor({
         },
       },
       extensions: [
-        ...contentExtensions,
+        ...contentFor(roomId),
         Collaboration.configure({ document: doc, field: "content" }),
         Cursors,
         FindHighlight,
       ],
     },
-    [doc],
+    [doc, roomId],
   );
 
   useEffect(() => {
@@ -458,8 +528,10 @@ export default function RoomEditor({
   const chain = () => editor.chain().focus();
   const style = editor.getAttributes("textStyle");
   const level = editor.getAttributes("heading").level || 0;
-  const text = editor.getText();
-  const words = text.match(/\S+/g)?.length ?? 0;
+  const font = (style.fontFamily || "Arial").split(",")[0].replace(/"/g, "");
+  const fontSize =
+    style.fontSize || ["11", "24", "18", "15", "13", "12", "11"][level] + "pt";
+  const long = editor.state.doc.childCount > 400;
   function editLink() {
     if (!editor) return;
     const href = window.prompt(
@@ -494,6 +566,7 @@ export default function RoomEditor({
         <CommandList
           label="File"
           commands={[
+            ["Upload Word document (.docx)…", onUpload],
             ["Download as HTML", () => exportDocument(editor, title, "html")],
             [
               "Download as plain text",
@@ -558,6 +631,20 @@ export default function RoomEditor({
             ]}
           />
         )}
+        {!readOnly && editor.isActive("table") && (
+          <CommandList
+            label="Table"
+            commands={[
+              ["Insert row above", () => chain().addRowBefore().run()],
+              ["Insert row below", () => chain().addRowAfter().run()],
+              ["Insert column left", () => chain().addColumnBefore().run()],
+              ["Insert column right", () => chain().addColumnAfter().run()],
+              ["Delete row", () => chain().deleteRow().run()],
+              ["Delete column", () => chain().deleteColumn().run()],
+              ["Delete table", () => chain().deleteTable().run()],
+            ]}
+          />
+        )}
       </nav>
       <fieldset className="room-tools" aria-label="Document tools">
         {!readOnly && (
@@ -583,7 +670,7 @@ export default function RoomEditor({
           active={comments}
         />
         <Action label="Print" icon={Printer} run={() => window.print()} />
-        <CompareDraft current={editor.getText({ blockSeparator: "\n" })} />
+        <CompareDraft read={() => editor.getText({ blockSeparator: "\n" })} />
         <label className="room-download" title="Download">
           <Download size={17} />
           <select
@@ -630,33 +717,23 @@ export default function RoomEditor({
             </select>
             <select
               aria-label="Font"
-              value={style.fontFamily || "Arial"}
+              value={font}
               onChange={(e) => chain().setFontFamily(e.target.value).run()}
             >
-              {[
-                "Arial",
-                "Calibri",
-                "Cambria",
-                "Courier New",
-                "Georgia",
-                "Times New Roman",
-                "Verdana",
-              ].map((font) => (
+              {!fonts.includes(font) && <option>{font}</option>}
+              {fonts.map((font) => (
                 <option key={font}>{font}</option>
               ))}
             </select>
             <select
               aria-label="Font size"
-              value={
-                style.fontSize ||
-                ["11", "24", "18", "15", "13", "12", "11"][level] + "pt"
-              }
+              value={fontSize}
               onChange={(e) => chain().setFontSize(e.target.value).run()}
             >
-              {[
-                8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 26, 28, 32,
-                36, 48, 60, 72,
-              ].map((n) => (
+              {!fontSizes.some((n) => n + "pt" === fontSize) && (
+                <option value={fontSize}>{fontSize.replace("pt", "")}</option>
+              )}
+              {fontSizes.map((n) => (
                 <option key={n} value={n + "pt"}>
                   {n}
                 </option>
@@ -768,7 +845,7 @@ export default function RoomEditor({
         <div className="room-scroll">
           <EditorContent
             editor={editor}
-            className="room-page"
+            className={long ? "room-page room-long" : "room-page"}
             style={{ "--page-zoom": zoom / 100 } as CSSProperties}
           />
         </div>
@@ -784,10 +861,7 @@ export default function RoomEditor({
           />
         )}
       </div>
-      <div className="room-stats">
-        {words} {words === 1 ? "word" : "words"} · {text.length}{" "}
-        {text.length === 1 ? "character" : "characters"}
-      </div>
+      <Counts editor={editor} />
     </div>
   );
 }

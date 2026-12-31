@@ -30,6 +30,11 @@ export function database() {
       userId TEXT REFERENCES users, createdAt TEXT NOT NULL, digest TEXT NOT NULL,
       payload BLOB NOT NULL, UNIQUE(roomId,digest)
     );
+    CREATE INDEX IF NOT EXISTS last_update ON updates(roomId,id);
+    CREATE TABLE IF NOT EXISTS pictures(
+      roomId TEXT NOT NULL REFERENCES rooms ON DELETE CASCADE,
+      key TEXT NOT NULL, data BLOB NOT NULL, PRIMARY KEY(roomId,key)
+    );
     CREATE TABLE IF NOT EXISTS versions(
       roomId TEXT NOT NULL REFERENCES rooms ON DELETE CASCADE,
       id TEXT NOT NULL, userId TEXT NOT NULL REFERENCES users,

@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import * as Y from "yjs";
 import { type Author, correctComments, savedComments } from "./comments";
 import { digest, field, type Input, newToken, RequestError } from "./auth";
+import { packed, unpacked } from "./packed";
 
 const summary =
   "SELECT id,title,role,updatedAt FROM rooms JOIN members ON roomId=id WHERE userId=? AND role!='removed'";
@@ -11,6 +12,43 @@ export function seed() {
   const doc = new Y.Doc();
   doc.getXmlFragment("content").insert(0, [new Y.XmlElement("paragraph")]);
   return Y.encodeStateAsUpdate(doc);
+}
+
+/** Refuse anything but a list of blocks and its comments. */
+function checkShape(doc: Y.Doc, roots: string[]) {
+  if ([...doc.share.keys()].some((key) => !roots.includes(key))) throw Error();
+  if (
+    doc
+      .getXmlFragment("content")
+      .toArray()
+      .some((node) => !(node instanceof Y.XmlElement))
+  )
+    throw Error();
+}
+
+export const documentLimit = 8_000_000;
+
+/** The first state of a room: an uploaded document or one empty line. */
+export function firstState(input: Input): Uint8Array {
+  if (input.state === undefined) return seed();
+  const bytes = unpacked(input, "state", 12_000_000);
+  const doc = new Y.Doc();
+  try {
+    Y.applyUpdate(doc, bytes);
+    // Comments carry their author, so an upload cannot bring its own.
+    checkShape(doc, ["content"]);
+    if (doc.store.pendingStructs || doc.store.pendingDs) throw Error();
+    if (!doc.getXmlFragment("content").length) throw Error();
+    const state = Y.encodeStateAsUpdate(doc);
+    if (state.byteLength > documentLimit)
+      throw new RequestError("Document exceeds the 8 MB storage limit.", 413);
+    return state;
+  } catch (error) {
+    if (error instanceof RequestError) throw error;
+    throw new RequestError("Invalid document.");
+  } finally {
+    doc.destroy();
+  }
 }
 
 // Append an immutable baseline or batch alongside the materialized state.
@@ -27,7 +65,7 @@ function append(db: DatabaseSync, id: string, user: string, bytes: Uint8Array) {
   );
 }
 
-function decode(input: Input, key: "update" | "vector", limit: number) {
+function decode(input: Input, key: "vector", limit: number) {
   const encoded = field(input, key, limit);
   const bytes = Buffer.from(encoded, "base64");
   if (bytes.toString("base64") !== input[key])
@@ -40,24 +78,12 @@ export function mergeDocument(state: Uint8Array, input: Input, author: Author) {
   Y.applyUpdate(doc, state);
   let delta: Uint8Array;
   let incoming: Uint8Array | null =
-    input.update !== undefined ? decode(input, "update", 12000000) : null;
+    input.update !== undefined ? unpacked(input, "update", 12_000_000) : null;
   try {
     if (incoming) {
       const before = savedComments(doc);
       Y.applyUpdate(doc, incoming);
-      if (
-        [...doc.share.keys()].some(
-          (key) => key !== "content" && key !== "comments",
-        )
-      )
-        throw Error();
-      if (
-        doc
-          .getXmlFragment("content")
-          .toArray()
-          .some((node) => !(node instanceof Y.XmlElement))
-      )
-        throw Error();
+      checkShape(doc, ["content", "comments"]);
       const received = Y.encodeStateVector(doc);
       // Save the correction with the update, so replaying the log agrees.
       if (correctComments(doc, before, incoming, author))
@@ -74,7 +100,7 @@ export function mergeDocument(state: Uint8Array, input: Input, author: Author) {
   }
   if (incoming) {
     const merged = Y.encodeStateAsUpdate(doc);
-    if (merged.byteLength > 8000000)
+    if (merged.byteLength > documentLimit)
       throw new RequestError("Document exceeds the 8 MB storage limit.", 413);
 
     return { merged, incoming, delta };
@@ -94,16 +120,28 @@ function synchronize(
   const clientId = field(input, "clientId");
   const cursor = JSON.stringify(input.cursor ?? null);
   if (cursor.length > 4096) throw new RequestError("Cursor too large.");
-  const state = db.prepare("SELECT state FROM rooms WHERE id=?").get(id)
-    ?.state as Uint8Array;
-  const { merged, incoming, delta } = mergeDocument(state, input, {
-    id: user,
-    name: String(
-      db.prepare("SELECT name FROM users WHERE id=?").get(user)?.name,
-    ),
-    owner: role === "owner",
-  });
-  if (merged && incoming) {
+  // The log only grows, so its last row tells whether this tab is up to date.
+  const latest = () =>
+    Number(
+      db.prepare("SELECT max(id) AS id FROM updates WHERE roomId=?").get(id)
+        ?.id ?? 0,
+    );
+  let version = latest();
+  const current = input.update === undefined && input.known === version;
+  const state = current
+    ? undefined
+    : (db.prepare("SELECT state FROM rooms WHERE id=?").get(id)
+        ?.state as Uint8Array);
+  const { merged, incoming, delta } = state
+    ? mergeDocument(state, input, {
+        id: user,
+        name: String(
+          db.prepare("SELECT name FROM users WHERE id=?").get(user)?.name,
+        ),
+        owner: role === "owner",
+      })
+    : {};
+  if (state && merged && incoming) {
     if (!Buffer.from(state).equals(merged)) {
       if (!db.prepare("SELECT 1 FROM updates WHERE roomId=? LIMIT 1").get(id))
         append(db, id, user, state);
@@ -113,6 +151,7 @@ function synchronize(
         new Date().toISOString(),
         id,
       );
+      version = latest();
       const recent = db
         .prepare(
           "SELECT 1 FROM activity WHERE roomId=? AND userId=? AND action='edited the document' AND created_at>? ORDER BY id DESC LIMIT 1",
@@ -138,8 +177,13 @@ function synchronize(
   return {
     role,
     peers,
-    capacity: (merged ?? state).byteLength / 8_000_000,
-    update: Buffer.from(delta).toString("base64"),
+    version,
+    ...(state && delta
+      ? {
+          capacity: (merged ?? state).byteLength / documentLimit,
+          ...packed("update", delta),
+        }
+      : {}),
   };
 }
 
@@ -148,6 +192,7 @@ export function roomAction(
   input: Input,
   user: string,
   hash: string | null,
+  first?: Uint8Array,
 ) {
   const { action } = input;
   if (action === "list")
@@ -168,7 +213,7 @@ export function roomAction(
       field(input, "title"),
       hash,
       now,
-      seed(),
+      first ?? seed(),
     );
     db.prepare("INSERT INTO members VALUES(?,?,'owner')").run(id, user);
     record("created the document");
@@ -263,8 +308,7 @@ export function roomAction(
     }
     if (!version) throw new RequestError("Version unavailable.", 404);
     const state = version.state as Uint8Array;
-    if (action === "previewVersion")
-      return { state: Buffer.from(state).toString("base64") };
+    if (action === "previewVersion") return packed("state", state);
     const requestId = field(input, "requestId").toLowerCase();
     if (!uuid.test(requestId))
       throw new RequestError("Invalid restore request.");
@@ -288,6 +332,9 @@ export function roomAction(
     );
     db.prepare("INSERT INTO members VALUES(?,?,'owner')").run(id, user);
     append(db, id, user, state);
+    db.prepare(
+      "INSERT INTO pictures SELECT ?,key,data FROM pictures WHERE roomId=?",
+    ).run(id, source);
     db.prepare("INSERT INTO versionRestores VALUES(?,?,?,?,?)").run(
       source,
       versionId,

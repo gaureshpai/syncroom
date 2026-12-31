@@ -15,6 +15,7 @@ import { useRoom } from "../lib/use-room";
 import { Files } from "./Files";
 import { InvitationEmail } from "./InvitationEmail";
 import { DeviceReport } from "./DeviceReport";
+import { UploadDocx } from "./UploadDocx";
 
 const VersionHistory = dynamic(() => import("./VersionHistory"), {
   loading: () => <LoadingScreen size="inline" label="Loading versions…" />,
@@ -428,6 +429,40 @@ function urlFor(id: string) {
   return "/?room=" + encodeURIComponent(id);
 }
 
+/** Choose a Word file and open it as a new document. */
+function useUpload(user: User) {
+  const input = useRef<HTMLInputElement>(null);
+  const [file, setFile] = useState<File>();
+  return {
+    choose: () => input.current?.click(),
+    element: (
+      <>
+        <input
+          ref={input}
+          type="file"
+          hidden
+          aria-label="Word document"
+          accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+          onChange={(event) => {
+            setFile(event.target.files?.[0]);
+            // Choosing the same file again must still count as a change.
+            event.target.value = "";
+          }}
+        />
+        {file && (
+          <Modal title="Upload Word document" close={() => setFile(undefined)}>
+            <UploadDocx
+              file={file}
+              actorId={user.id}
+              open={(id) => location.assign(urlFor(id))}
+            />
+          </Modal>
+        )}
+      </>
+    ),
+  };
+}
+
 function Dashboard({
   user,
   initialError,
@@ -440,6 +475,7 @@ function Dashboard({
   const [modal, setModal] = useState<"create" | "join" | null>(null);
   const [error, setError] = useState(initialError);
   const [queued, setQueued] = useState<string[]>([]);
+  const upload = useUpload(user);
   useEffect(() => {
     const prefix =
       (user.hosted ? "syncroom:supabase:outbox:" : "syncroom:outbox:") +
@@ -495,6 +531,9 @@ function Dashboard({
           <h1>Documents</h1>
           <button className="sr-secondary" onClick={() => setModal("join")}>
             Join room
+          </button>
+          <button className="sr-secondary" onClick={upload.choose}>
+            Upload .docx
           </button>
           <button className="sr-primary" onClick={() => setModal("create")}>
             ＋ New document
@@ -558,6 +597,7 @@ function Dashboard({
       {modal && (
         <RoomForm actorId={user.id} mode={modal} close={() => setModal(null)} />
       )}
+      {upload.element}
     </main>
   );
 }
@@ -826,6 +866,7 @@ function Workspace({ initial, user }: { initial: Room; user: User }) {
   const [room, setRoom] = useState(initial);
   const { doc, peers, onCursor, status, error, role } = useRoom(room.id, user);
   const { busy, run, alert } = useTask();
+  const upload = useUpload(user);
   const [modal, setModal] = useState<
     "Share" | "Activity" | "Version history" | "Document details" | null
   >(null);
@@ -937,6 +978,7 @@ function Workspace({ initial, user }: { initial: Room; user: User }) {
       {doc ? (
         <Editor
           doc={doc}
+          roomId={id}
           user={user}
           readOnly={viewer}
           owner={owner}
@@ -944,10 +986,12 @@ function Workspace({ initial, user }: { initial: Room; user: User }) {
           peers={peers}
           onHistory={viewer ? undefined : () => setModal("Version history")}
           onCursor={onCursor}
+          onUpload={upload.choose}
         />
       ) : (
         !error && <LoadingScreen size="panel" label="Opening document…" />
       )}
+      {upload.element}
       {modal && (
         <Modal title={modal} close={() => setModal(null)}>
           {modal === "Version history" ? (

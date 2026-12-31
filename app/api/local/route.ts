@@ -19,7 +19,7 @@ import {
   sessionAge,
 } from "../../../lib/server/auth";
 import { database, transaction } from "../../../lib/server/database";
-import { roomAction } from "../../../lib/server/rooms";
+import { firstState, roomAction } from "../../../lib/server/rooms";
 export const maxDuration = 60;
 export const runtime = "nodejs";
 const cookie = "syncroom-session";
@@ -117,8 +117,10 @@ export async function POST(request: NextRequest) {
     if (!user || (input.action === "sync" && user.id !== input.userId))
       throw new RequestError("Sign in again.", 401);
     const hash = await roomHash(input);
+    // Read an upload before taking the write lock.
+    const first = input.action === "create" ? firstState(input) : undefined;
     return NextResponse.json(
-      transaction((db) => roomAction(db, input, user.id, hash)),
+      transaction((db) => roomAction(db, input, user.id, hash, first)),
     );
   } catch (error) {
     if (error instanceof RequestError)
