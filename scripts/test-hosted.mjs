@@ -5,6 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { editorVersion } from "../lib/editor-version.ts";
 
 const Y = process.send ? null : await import("yjs");
 
@@ -107,7 +108,7 @@ async function start(api, overrides = {}) {
         origin: site,
         cookie: "syncroom-access=" + tokens.get(actor),
       },
-      body: JSON.stringify({ action, ...fields }),
+      body: JSON.stringify({ action, editorVersion, ...fields }),
     });
     const body = await response.json();
     assert.equal(response.status, status, action);
@@ -437,6 +438,7 @@ async function verifyFiles(first, second, stats, roomId) {
   assert.equal(firstPage.nextOffset, 100);
   const older = { roomId, offset: firstPage.nextOffset };
   assert.deepEqual(await (await second.files(other, older)).json(), {
+    uploadLimit: 5 * 1024 * 1024,
     keys: [fileKey],
     nextOffset: null,
   });

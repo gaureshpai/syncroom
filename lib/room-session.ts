@@ -2,14 +2,8 @@ import * as Y from "yjs";
 import type { ListenPass } from "./hosted/listen";
 import { editorVersion } from "./editor-version";
 import { type Listener, listen } from "./live-updates";
+import { decode, encode, pack, unpack } from "./packed";
 
-function encode(bytes: Uint8Array) {
-  let s = "";
-  for (let i = 0; i < bytes.length; i += 8192)
-    s += String.fromCharCode(...bytes.subarray(i, i + 8192));
-  return btoa(s);
-}
-const decode = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 export type Peer = {
   name: string;
   id: string;
@@ -68,6 +62,9 @@ export function openRoom({
   let askAt = 0;
   let failures = 0;
   let quiet = 0;
+  // Saving a long document takes a while. Leave as long a gap between saves,
+  // so typing goes out in fewer, larger batches.
+  let pace = 0;
   let capacity = "";
   let heard = 0;
   let again = false;
@@ -208,7 +205,8 @@ export function openRoom({
     patch({
       status: !memoryOnly.size ? "Saving…" : "Keep tab open · storage full",
     });
-    if (!busy && pending.length === 1) schedule(hosted ? 180 : 90);
+    if (!busy && pending.length === 1)
+      schedule(Math.max(pace, hosted ? 180 : 90));
   }
   doc.on("update", changed);
   async function exchange() {
@@ -241,7 +239,7 @@ export function openRoom({
           editorVersion,
           cursor: position,
           vector: encode(Y.encodeStateVector(doc)),
-          update: sent && encode(sent),
+          ...(sent && (await pack("update", sent))),
           known: full ? undefined : known,
           topic: hosted && Date.now() >= askAt ? "" : live?.topic,
         }),
@@ -259,6 +257,10 @@ export function openRoom({
         return;
       }
       const body = await res.json();
+      if (sent) {
+        const took = Date.now() - startedAt;
+        pace = took < 1000 ? 0 : Math.min(3000, took);
+      }
       if (!active) return;
       if (!res.ok) {
         if (res.status >= 500 || res.status === 429) throw Error();
@@ -290,10 +292,12 @@ export function openRoom({
         active = false;
         return;
       }
+      const update = body.update && (await unpack(body.update, body.packed));
+      if (!active) return;
       const wasWritable = writable;
       writable = body.role !== "viewer";
       const advanced = body.version !== known || (!hosted && full);
-      if (body.update) Y.applyUpdate(doc, decode(body.update), "wire");
+      if (update) Y.applyUpdate(doc, update, "wire");
       quiet = sent || advanced || again ? 0 : Math.min(8, quiet + 1);
       if (typeof body.capacity === "number")
         capacity =
@@ -336,7 +340,7 @@ export function openRoom({
       });
       // Presence lasts 12 seconds, so even a listening tab checks in by then.
       delay = pending.length
-        ? 20
+        ? Math.max(pace, 20)
         : again || heard > (known ?? -1)
           ? 250
           : !hosted

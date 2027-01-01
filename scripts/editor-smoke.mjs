@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomBytes, randomUUID } from "node:crypto";
 import {
   mkdirSync,
   mkdtempSync,
@@ -10,7 +11,9 @@ import { createRequire, stripTypeScriptTypes } from "node:module";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { after, test } from "node:test";
+import { gunzipSync, gzipSync } from "node:zlib";
 import * as Y from "yjs";
+import { editorVersion } from "../lib/editor-version.ts";
 
 // Use the actual route with in-memory requests. Each server load gets fresh
 // modules and a new SQLite connection, but all loads share one disposable file.
@@ -52,7 +55,11 @@ async function startServer() {
     "lib/site-mode",
     "lib/health",
     "lib/cutover",
+    "lib/packed",
+    "lib/pictures",
     "lib/server/auth",
+    "lib/server/packed",
+    "lib/server/pictures",
     "lib/server/comments",
     "lib/server/database",
     "lib/server/rooms",
@@ -60,6 +67,7 @@ async function startServer() {
     "lib/hosted/backend",
     "lib/hosted/listen",
     "lib/hosted/mail",
+    "lib/hosted/pictures",
     "app/api/local/route",
     "app/api/health/route",
     "app/api/files/route",
@@ -90,9 +98,10 @@ function raw(body, headers = {}) {
 
 function client(cookie = "") {
   async function send(action, fields = {}, status = 200) {
-    const response = await raw(JSON.stringify({ action, ...fields }), {
-      cookie,
-    });
+    const response = await raw(
+      JSON.stringify({ action, editorVersion, ...fields }),
+      { cookie },
+    );
     const body = await response.json();
     assert.equal(
       response.status,
@@ -105,6 +114,7 @@ function client(cookie = "") {
     return body;
   }
   send.clone = () => client(cookie);
+  send.cookie = () => cookie;
   return send;
 }
 const credentials = (name) => ({
@@ -583,6 +593,7 @@ test("Vercel requires configured production, checks the canonical origin and rej
   const callback = await endpoint("auth/callback");
   const sync = JSON.stringify({
     action: "sync",
+    editorVersion,
     roomId: "123456789abc",
     clientId: "tab",
     userId: "actor",
@@ -639,16 +650,146 @@ test("Vercel requires configured production, checks the canonical origin and rej
     body: new Uint8Array(4_000_001),
   });
   assert.equal((await files.POST(upload)).status, 413);
-  const sendUpdate = (text) =>
+  const sendUpdate = (update) =>
     raw(
       JSON.stringify({
         ...JSON.parse(sync),
-        update: edit(apply(new Y.Doc(), { update: state }), text),
+        packed: true,
+        update: gzipSync(update).toString("base64"),
       }),
       headers,
     );
-  assert.equal((await sendUpdate("z".repeat(3_000_001))).status, 413);
+  // What counts is the size a tab has to download, compressed and in base64.
+  assert.equal((await sendUpdate(largeState(5_900_000))).status, 413);
   assert.equal(commits, 0);
-  assert.equal((await sendUpdate("small")).status, 200);
+  const large = await sendUpdate(largeState(4_000_000));
+  assert.equal(large.status, 200);
   assert.equal(commits, 1);
+  const reply = await large.text();
+  assert.ok(reply.length < 4_400_000, "Reply of " + reply.length + " bytes");
+  assert.ok(JSON.parse(reply).capacity > 0.6);
+});
+
+function largeState(size) {
+  const doc = new Y.Doc();
+  const line = new Y.XmlElement("paragraph");
+  const text = new Y.XmlText();
+  doc.getXmlFragment("content").insert(0, [line]);
+  line.insert(0, [text]);
+  // Hexadecimal digits halve when compressed, like dense formatted text.
+  text.insert(0, randomBytes(size / 2).toString("hex"));
+  return Y.encodeStateAsUpdate(doc);
+}
+const zipped = (bytes) => ({
+  state: gzipSync(bytes).toString("base64"),
+  packed: true,
+});
+
+test("an upload becomes a whole document or nothing, and unchanged documents are not sent again", async () => {
+  const owner = client();
+  const { user } = await signup(owner, "Uploader");
+  const state = largeState(5_000_000);
+  const { room } = await owner("create", { title: "Large", ...zipped(state) });
+  const tab = { roomId: room.id, userId: user.id, clientId: "a" };
+  const opened = await owner("sync", tab);
+  assert.equal(opened.packed, true);
+  assert.deepEqual(
+    Y.encodeStateAsUpdate(
+      apply(new Y.Doc(), {
+        update: gunzipSync(Buffer.from(opened.update, "base64")),
+      }),
+    ),
+    state,
+  );
+  const idle = await owner("sync", { ...tab, known: opened.version });
+  assert.equal(idle.update, undefined);
+  assert.equal(idle.version, opened.version);
+
+  const wrongRoot = new Y.Doc();
+  wrongRoot.getXmlFragment("content").insert(0, [new Y.XmlElement("p")]);
+  wrongRoot.getMap("comments").set("forged", { name: "Someone else" });
+  for (const [fields, status] of [
+    [{ state: "" }, 400],
+    [{ state: "not base64!" }, 400],
+    [{ state: encode("not a document") }, 400],
+    [{ state: encode("not compressed"), packed: true }, 400],
+    [{ state: encode(Y.encodeStateAsUpdate(new Y.Doc())) }, 400],
+    [{ state: encode(Y.encodeStateAsUpdate(wrongRoot)) }, 400],
+    [zipped(largeState(8_100_000)), 413],
+    // Small on the wire, far over the limit once unpacked.
+    [zipped(Buffer.alloc(200_000_000)), 413],
+  ])
+    await owner("create", { title: "Refused", ...fields }, status);
+  assert.deepEqual(
+    (await owner("list")).rooms.map((r) => r.title),
+    ["Large"],
+  );
+});
+
+test("pictures need membership, cannot run as pages, and follow a restored copy", async () => {
+  const { GET, POST: send } = await import(
+    "../" + dirs.at(-1) + "/app/api/files/route.mjs"
+  );
+  const owner = client();
+  const viewer = client();
+  const stranger = client();
+  await signup(owner, "PictureOwner");
+  const { user: guest } = await signup(viewer, "PictureViewer");
+  await signup(stranger, "PictureStranger");
+  const { room } = await owner("create", { title: "Pictures" });
+  await viewer(
+    "join",
+    await owner("invite", { roomId: room.id, role: "viewer" }),
+  );
+  const key = randomUUID() + "-document-picture.png";
+  const call = (send, who, body, { roomId = room.id, name = key } = {}) =>
+    send(
+      new NextRequest(
+        "https://localhost/api/files?" +
+          new URLSearchParams({ roomId, picture: name }),
+        {
+          method: body ? "POST" : "GET",
+          headers: {
+            cookie: who.cookie(),
+            host: "localhost",
+            origin: "https://localhost",
+          },
+          body,
+        },
+      ),
+    );
+  const page = Buffer.from("<script>alert(1)</script>");
+  assert.equal((await call(send, viewer, page)).status, 403);
+  assert.equal((await call(send, stranger, page)).status, 403);
+  assert.equal((await call(send, owner, page)).status, 200);
+  // A repeat after a lost reply keeps the first bytes.
+  assert.equal((await call(send, owner, Buffer.from("other"))).status, 200);
+  for (const name of ["x.html", "../" + key, key.replace("png", "svg")])
+    assert.equal((await call(send, owner, page, { name })).status, 400);
+  const big = Buffer.alloc(6_000_000);
+  assert.equal((await call(send, owner, big)).status, 413);
+  const shown = await call(GET, viewer);
+  assert.equal(shown.status, 200);
+  assert.equal(shown.headers.get("content-type"), "image/png");
+  assert.equal(shown.headers.get("x-content-type-options"), "nosniff");
+  assert.deepEqual(Buffer.from(await shown.arrayBuffer()), page);
+  assert.equal((await call(GET, stranger)).status, 403);
+
+  const versionId = randomUUID();
+  await owner("saveVersion", { roomId: room.id, versionId, name: "One" });
+  const { roomId } = await owner("restoreVersion", {
+    roomId: room.id,
+    versionId,
+    requestId: randomUUID(),
+  });
+  assert.equal((await call(GET, owner, null, { roomId })).status, 200);
+  assert.equal((await call(GET, viewer, null, { roomId })).status, 403);
+  await owner("access", { roomId: room.id, userId: guest.id, role: "remove" });
+  assert.equal((await call(GET, viewer)).status, 403);
+  await owner("delete", { roomId: room.id });
+  assert.equal(
+    db.prepare("SELECT count(*) AS n FROM pictures").get().n,
+    1,
+    "Only the copy keeps its picture",
+  );
 });

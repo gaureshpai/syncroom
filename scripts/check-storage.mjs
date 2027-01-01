@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as wait } from "node:timers/promises";
+import { editorVersion } from "../lib/editor-version.ts";
 
 const db = new DatabaseSync(process.env.SYNCROOM_DB, { readOnly: true });
 assert.equal(db.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
@@ -34,7 +35,13 @@ if (process.argv.includes("--restart")) {
   assert.ok(login.ok);
   const { user } = await login.json();
   const read = await request(
-    { action: "sync", roomId: room.id, clientId: "restart", userId: user.id },
+    {
+      action: "sync",
+      editorVersion,
+      roomId: room.id,
+      clientId: "restart",
+      userId: user.id,
+    },
     login.headers.get("set-cookie").split(";")[0],
   );
   assert.equal(read.status, 200);

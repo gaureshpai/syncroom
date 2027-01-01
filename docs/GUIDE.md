@@ -31,9 +31,28 @@ Select a version for a read-only text preview. **Restore as private copy** creat
 
 SQLite creates the tables on startup. Hosted installations require the updated standalone-v2.sql schema and RPC before using history. A new version counts as activity for migration rollback checks.
 
+### Upload a Word document
+
+Choose **File → Upload Word document (.docx)** in any document, or **Upload .docx** on the documents page. The file becomes a new document that you own, named after the file. Share it like any other. The document you had open does not change.
+
+Your browser reads the file. Only its text and pictures are sent. Keep the tab open until the new document appears. Closing the window cancels the upload and removes the unfinished document. If the tab closed or the connection dropped partway, check the documents page and delete anything unfinished.
+
+| From Word | In Syncroom |
+| --- | --- |
+| Headings, bold, italic, underline, strikethrough, colors, fonts and sizes, alignment, left indents, space between paragraphs, web links | Kept. Highlights become yellow. Line spacing follows the editor. |
+| Bulleted and numbered lists | Kept with their levels and numbers. Heading numbers, and numbers such as 1.1 or Article 1, become text. |
+| Tables | Kept with merged cells, column widths, header rows and cell colors. Borders use one style. With the cursor in a table, the **Table** menu adds and deletes rows and columns. |
+| Pictures | Kept in PNG, JPEG, GIF, WebP and BMP. Anything over 4 MB is made smaller. EMF, WMF, TIFF, charts, SmartArt and shapes are left out. |
+| Footnotes and endnotes | Moved to the end and numbered in the text. |
+| Text boxes and equations | Become plain paragraphs and plain text. |
+| Tracked changes | Accepted. |
+| Headers, footers, page numbers, page breaks, columns and Word comments | Left out. The editor is one flowing page. |
+
+Syncroom lists what changed before it opens the document. A file can be up to 200 MB. The text, without pictures, can fill 8 MB of storage, which is roughly 1,200 dense pages. Older .doc files and files with a password have to be saved as .docx first.
+
 ### Editing and downloads
 
-Use **Edit → Find and replace** or Ctrl/Cmd+F in the editor. Viewers can find only. Searches are literal within each text block and can match across formatting. Replace all supports up to 1,000 matches and 100,000 replacement characters (UTF-16 units). Plain text uses one newline between blocks, matching **Compare draft**. It omits formatting and comments.
+Use **Edit → Find and replace** or Ctrl/Cmd+F in the editor. Viewers can find only. Searches are literal within each text block and can match across formatting. Replace all supports up to 1,000 matches and 100,000 replacement characters (UTF-16 units). Plain text uses one newline between blocks, matching **Compare draft**. It omits formatting, pictures and comments. The HTML download carries its pictures inside the file.
 
 Use **Download** for an HTML or plain text copy. Use **Print** to print or save as PDF. These exports omit membership, live history and attachments. In hosted mode **Details** lists room attachments. Uploads require edit access. Verify a download before relying on it.
 

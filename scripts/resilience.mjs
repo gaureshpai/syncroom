@@ -15,10 +15,11 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import * as Y from "yjs";
+import { editorVersion } from "../lib/editor-version.ts";
+import { unpack } from "../lib/packed.ts";
 import { checkpoint } from "./sqlite-checkpoint.mjs";
 
 const enc = (x) => Buffer.from(x).toString("base64");
-const bytes = (s) => Buffer.from(s, "base64");
 const root = mkdtempSync(join(tmpdir(), "syncroom-drill-"));
 const original = join(root, "source.sqlite");
 let url;
@@ -50,7 +51,7 @@ async function account(i, action = "signup") {
     const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", cookie },
-      body: JSON.stringify({ action, ...data }),
+      body: JSON.stringify({ action, editorVersion, ...data }),
       signal: AbortSignal.timeout(12000),
     });
     const result = await res.json();
@@ -79,7 +80,7 @@ async function sync(c, update, status = 200) {
     },
     status,
   );
-  if (r.update) Y.applyUpdate(c.doc, bytes(r.update));
+  if (r.update) Y.applyUpdate(c.doc, await unpack(r.update, r.packed));
   return r;
 }
 const body = (c) => c.doc.getXmlFragment("content").get(0);

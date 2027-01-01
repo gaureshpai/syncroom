@@ -10,6 +10,7 @@ import { createRequire } from "node:module";
 import { setTimeout as wait } from "node:timers/promises";
 import { PGlite } from "@electric-sql/pglite";
 import { pgcrypto } from "@electric-sql/pglite/contrib/pgcrypto";
+import { editorVersion } from "../lib/editor-version";
 import { openRoom } from "../lib/room-session";
 
 const require = createRequire(import.meta.url);
@@ -81,11 +82,56 @@ function claims(token, secret) {
   }
 }
 
+/** Enough of Storage for private files: save, read, look up and copy. */
+function storage(req, res, pathname, data, objects) {
+  const json = (status, body) => {
+    res.writeHead(status, { "content-type": "application/json" });
+    res.end(JSON.stringify(body));
+  };
+  const [, action, key] =
+    pathname.match(
+      /^\/storage\/v1\/object\/(?:(copy|info|authenticated|list)\/?)?(?:syncroom-v2-files\/?(.*))?$/,
+    ) ?? [];
+  if (action === "copy") {
+    const { sourceKey, destinationKey } = JSON.parse(data);
+    if (!objects.has(sourceKey)) return json(404, {});
+    if (objects.has(destinationKey)) return json(409, {});
+    objects.set(destinationKey, objects.get(sourceKey));
+    return json(200, { Key: destinationKey });
+  }
+  if (action === "list") {
+    const { prefix } = JSON.parse(data);
+    return json(
+      200,
+      [...objects.keys()]
+        .filter((name) => name.startsWith(prefix))
+        .map((name) => ({ name: name.slice(prefix.length) })),
+    );
+  }
+  if (req.method === "POST") {
+    if (objects.has(key)) return json(409, {});
+    objects.set(key, data);
+    return json(200, { Key: key });
+  }
+  if (!objects.has(key)) return json(404, {});
+  if (action === "info") return json(200, { size: objects.get(key).length });
+  res.writeHead(200, { "content-type": "application/octet-stream" });
+  res.end(objects.get(key));
+}
+
 function gateway(db, secret) {
   const calls = [];
   const sockets = new Set();
   const joins = [];
-  const state = { calls, joins, sockets, denySockets: false };
+  const objects = new Map();
+  const state = {
+    calls,
+    joins,
+    sockets,
+    objects,
+    denySockets: false,
+    busyCopies: 0,
+  };
   // Realtime decides at join time by reading messages as the token's role.
   async function mayListen(topic, data) {
     return db.transaction(async (tx) => {
@@ -155,6 +201,10 @@ function gateway(db, secret) {
       }
       if (pathname === "/storage/v1/bucket/syncroom-v2-files")
         return reply(200, { public: false });
+      if (pathname === "/storage/v1/object/copy" && state.busyCopies-- > 0)
+        return reply(429, {});
+      if (pathname.startsWith("/storage/v1/object/"))
+        return storage(req, res, pathname, Buffer.concat(chunks), objects);
       const [, name] = pathname.match(/^\/rest\/v1\/rpc\/(\w+)$/) ?? [];
       assert.match(name ?? "", /^syncroom_v2(_poll)?$/);
       const { p_actor: actor, p_input: input } = JSON.parse(
@@ -281,7 +331,7 @@ export async function start({ live = true, secret = "", env = {} } = {}) {
       body: typeof body === "string" ? body : JSON.stringify(body),
     });
   async function act(person, action, fields = {}, status = 200) {
-    const response = await post(person, { action, ...fields });
+    const response = await post(person, { action, editorVersion, ...fields });
     const body = await response.json();
     assert.equal(response.status, status, action + " " + JSON.stringify(body));
     return body;

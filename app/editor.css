@@ -169,6 +169,16 @@
   color: #526071;
   font-size: 13px;
 }
+.sr-upload {
+  display: grid;
+  gap: 14px;
+}
+.sr-upload :is(p, ul) {
+  margin: 0;
+}
+.sr-upload .sr-primary {
+  justify-self: end;
+}
 .sr-person {
   margin: 12px 0;
 }

@@ -2,11 +2,13 @@ import { Columns2 } from "lucide-react";
 import { useRef, useState } from "react";
 
 /** Compare an old Download text export locally. Never upload or apply it automatically. */
-export function CompareDraft({ current }: { current: string }) {
+export function CompareDraft({ read }: { read: () => string }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [draft, setDraft] = useState<string>();
   const [error, setError] = useState("");
   const seq = useRef(0);
+  // Long documents are slow to read, so wait until there is a draft.
+  const current = draft === undefined ? "" : read();
   return (
     <>
       <button

@@ -2,7 +2,9 @@ import { mailConfiguration, sendInvitation } from "./mail";
 import { type NextRequest, NextResponse } from "next/server";
 import { type Input, RequestError } from "../server/auth";
 import { listenPass } from "./listen";
-import { mergeDocument, seed } from "../server/rooms";
+import { packed } from "../server/packed";
+import { documentLimit, firstState, mergeDocument } from "../server/rooms";
+import { copyPictures } from "./pictures";
 import {
   HostedAuthError,
   hostedAuth,
@@ -12,9 +14,21 @@ import {
 } from "./auth";
 
 // Vercel's buffered request and response limit is 4.5 MB. Leave room for
-// framing, and for base64 expansion and presence data on a fresh sync.
+// framing, and for presence data on a fresh sync.
 export const vercelBodyLimit = 4_400_000;
-const vercelDocumentLimit = 3_000_000;
+// Opening a document sends all of it at once, compressed and in base64.
+const vercelDocumentLimit = 4_200_000;
+/** How full a document is, from 0 to 1, by the limit it will reach first. */
+function fullness(state: Uint8Array) {
+  const stored = state.byteLength / documentLimit;
+  // Below 3 MB it fits even if nothing compresses.
+  return isVercel() && state.byteLength > 3_000_000
+    ? Math.max(
+        stored,
+        packed("state", state).state.length / vercelDocumentLimit,
+      )
+    : stored;
+}
 export function isVercel() {
   return (
     process.env.VERCEL === "1" ||
@@ -57,7 +71,7 @@ export function checkHostedOrigin(request: NextRequest) {
     throw new RequestError("Open Syncroom at " + site + " to sign in.", 403);
 }
 
-class ServiceError extends Error {
+export class ServiceError extends Error {
   constructor(readonly status: number) {
     super("Hosted service request failed.");
   }
@@ -122,26 +136,59 @@ async function readRoom(actor: string, input: Input, signal: AbortSignal) {
   return rpc(actor, { ...input, action: "sync" }, signal);
 }
 
+// Reading back a large document after every change is slow and costs egress.
+// Keep the last few for a minute. The database still checks access and names
+// the current version each time, and rejects a save made on an older one.
+const held = new Map<string, { version: number; state: Buffer; at: number }>();
+function hold(roomId: string, version: number, state: Buffer, at: number) {
+  held.delete(roomId);
+  if (state.byteLength < 500_000) return;
+  held.set(roomId, { version, state, at });
+  for (const id of held.keys()) {
+    if (held.size <= 4) break;
+    held.delete(id);
+  }
+}
+
 async function sync(actor: string, name: string, input: Input) {
   const { roomId, clientId, cursor, update } = input;
   const known = Number.isSafeInteger(input.known) ? input.known : undefined;
   const signal = AbortSignal.timeout(30000);
   // A conflict invalidates both the merged snapshot and the outgoing delta.
   for (let attempt = 0; attempt < 8; attempt++) {
+    // A tab that asks for everything gets it from the database.
+    const kept =
+      !attempt && (update !== undefined || known !== undefined)
+        ? held.get(String(roomId))
+        : undefined;
+    const use = kept && Date.now() - kept.at < 60000 ? kept : undefined;
     const { state, version, role, peers, topic } = await readRoom(
       actor,
-      { roomId, clientId, cursor, known, writing: update !== undefined },
+      {
+        roomId,
+        clientId,
+        cursor,
+        known: use ? use.version : known,
+        writing: update !== undefined && !use,
+      },
       signal,
     );
+    if (role === "viewer" && update !== undefined)
+      throw new RequestError("You have view-only access.", 403);
     // A tab names the topic it hears. Answer when that is no longer the room's.
     const live =
       topic && typeof input.topic === "string" && input.topic !== topic
         ? listenPass(topic)
         : undefined;
     // Nothing was saved since the version this tab already holds.
-    if (state === undefined && update === undefined && version === known)
+    if (update === undefined && version === known)
       return { role, peers, version, live };
-    const bytes = Buffer.from(state, "base64");
+    const bytes =
+      state === undefined && use
+        ? use.state
+        : (Buffer.from(state, "base64") as Buffer);
+    const readAt = state === undefined && use ? use.at : Date.now();
+    if (state !== undefined) hold(String(roomId), version, bytes, readAt);
     const { merged, incoming, delta } = mergeDocument(bytes, input, {
       id: actor,
       name,
@@ -152,19 +199,13 @@ async function sync(actor: string, name: string, input: Input) {
       peers,
       version,
       live,
-      capacity:
-        (merged ?? bytes).byteLength /
-        (isVercel() ? vercelDocumentLimit : 8_000_000),
-      update: Buffer.from(delta).toString("base64"),
+      capacity: fullness(merged ?? bytes),
+      ...packed("update", delta),
     };
     if (isVercel()) {
-      if (
-        merged &&
-        merged.byteLength > vercelDocumentLimit &&
-        !bytes.equals(merged)
-      )
+      if (merged && reply.capacity > 1 && !bytes.equals(merged))
         throw new RequestError(
-          "The merged document exceeds the 3 MB hosted limit. This edit was not saved.",
+          "The merged document exceeds the hosted limit. This edit was not saved.",
           413,
         );
       if (Buffer.byteLength(JSON.stringify(reply)) > vercelBodyLimit)
@@ -192,7 +233,11 @@ async function sync(actor: string, name: string, input: Input) {
         )
           throw Error();
         reply.version = committed.version;
+        if (committed.duplicate) held.delete(String(roomId));
+        else
+          hold(String(roomId), committed.version, Buffer.from(merged), readAt);
       } catch (error) {
+        held.delete(String(roomId));
         if (error instanceof RequestError && error.status === 409) continue;
         throw error;
       }
@@ -235,14 +280,31 @@ export async function hostedPost(request: NextRequest, input: Input) {
         String(action),
       )
     ) {
-      return NextResponse.json(
-        await rpc(actor, {
-          action,
+      const { versionId } = input;
+      const result = await rpc(actor, {
+        action,
+        roomId,
+        versionId,
+        requestId: input.requestId,
+        name: typeof input.name === "string" ? input.name.trim() : undefined,
+      });
+      // The copy has its own files, so give it the pictures it shows.
+      if (action === "restoreVersion") {
+        const { state } = await rpc(actor, {
+          action: "previewVersion",
           roomId,
-          versionId: input.versionId,
-          requestId: input.requestId,
-          name: typeof input.name === "string" ? input.name.trim() : undefined,
-        }),
+          versionId,
+        });
+        await copyPictures(
+          Buffer.from(state, "base64"),
+          String(roomId).trim().toLowerCase(),
+          result.roomId,
+        );
+      }
+      return NextResponse.json(
+        typeof result.state === "string"
+          ? packed("state", Buffer.from(result.state, "base64"))
+          : result,
         { headers: { "Cache-Control": "no-store" } },
       );
     }
@@ -289,6 +351,9 @@ export async function hostedPost(request: NextRequest, input: Input) {
       ].includes(String(action))
     )
       throw new RequestError("Unknown action.");
+    const first = action === "create" ? firstState(input) : undefined;
+    if (first && fullness(first) > 1)
+      throw new RequestError("Document exceeds the hosted limit.", 413);
     return NextResponse.json(
       await rpc(actor, {
         action,
@@ -299,10 +364,7 @@ export async function hostedPost(request: NextRequest, input: Input) {
         role,
         userId,
         token,
-        state:
-          action === "create"
-            ? Buffer.from(seed()).toString("base64")
-            : undefined,
+        state: first && Buffer.from(first).toString("base64"),
       }),
     );
   } catch (error) {
